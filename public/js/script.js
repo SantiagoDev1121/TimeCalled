@@ -1,15 +1,19 @@
 // ============================================================================
 // TimeCalled - Controlador JavaScript Frontend
-// Conexión Asíncrona (fetch API) a Servidor Node.js + MySQL (Base de Datos: time_called)
+// Conexión Asíncrona (fetch API) a Backend Laravel + MySQL (Base de Datos: time_called)
 // ============================================================================
 
-// URL Base de la API Backend
+// URL Base de la API Backend en Laravel
 const API_URL = "/api";
 
-// Estado Global de la Sesión de Usuario
+// Estado Global de la Sesión de Usuario (Cargado desde la Base de Datos)
 let currentUser = null;
-let currentRole = "Admin";
+let currentRole = "";
 let activeModule = "Inicio";
+
+// Listas en memoria cargadas desde MySQL (Tablas 'usuario' y 'rol')
+let listaUsuariosBD = [];
+let listaRolesBD = [];
 
 // Estado de la Llamada Telefónica en Vivo
 let isCallActive = false;
@@ -20,12 +24,15 @@ let callTimerInterval = null;
 let currentClient = null;
 let callStartTime = null;
 
-// Matriz de Accesos por Rol
+// Matriz de Accesos por Rol (Tal cual está almacenado en la tabla 'rol' de la BD)
 const ROLE_ACCESS = {
   "Admin": ["Inicio", "Perfil", "Usuarios", "Análisis", "Clientes", "Casos", "Llamada", "Chat", "Mis Notas", "Configuración"],
+  "Administrador": ["Inicio", "Perfil", "Usuarios", "Análisis", "Clientes", "Casos", "Llamada", "Chat", "Mis Notas", "Configuración"],
   "Supervisor": ["Inicio", "Perfil", "Análisis", "Clientes", "Casos", "Llamada", "Chat", "Mis Notas"],
   "Asesor de Soporte": ["Inicio", "Perfil", "Casos", "Llamada", "Chat", "Mis Notas"],
-  "Analista de Datos": ["Inicio", "Perfil", "Análisis", "Clientes", "Mis Notas"]
+  "Asesor": ["Inicio", "Perfil", "Casos", "Llamada", "Chat", "Mis Notas"],
+  "Analista de Datos": ["Inicio", "Perfil", "Análisis", "Clientes", "Mis Notas"],
+  "Analista": ["Inicio", "Perfil", "Análisis", "Clientes", "Mis Notas"]
 };
 
 // Datos Demo de Cola
@@ -38,9 +45,9 @@ let queueCalls = [
 // Historial de Gestiones en Memoria
 let callHistory = [];
 
-// Inicialización
+// Inicialización al cargar la página
 document.addEventListener("DOMContentLoaded", () => {
-  setupRoleSelector();
+  cargarRolesEnLogin();
   updateLiveClock();
   setInterval(updateLiveClock, 1000);
 });
@@ -68,43 +75,45 @@ function togglePasswordVisibility() {
   lucide.createIcons();
 }
 
-// Selector de Rol Demo en Login
-function setupRoleSelector() {
-  const buttons = document.querySelectorAll("#role-buttons button");
-  const emailInput = document.getElementById("login-email");
-  const passwordInput = document.getElementById("login-password");
+// ============================================================================
+// CARGA DINÁMICA DE ROLES EN EL LOGIN (Sin datos quemados)
+// ============================================================================
+async function cargarRolesEnLogin() {
+  const contenedorBotones = document.getElementById("role-buttons");
+  if (!contenedorBotones) return;
 
-  // Credenciales demo por defecto según el rol seleccionado
-  const demoEmails = {
-    "Admin": "admin@timecalled.com",
-    "Supervisor": "supervisor@timecalled.com",
-    "Asesor de Soporte": "asesor@timecalled.com",
-    "Analista de Datos": "analista@timecalled.com"
-  };
+  try {
+    const respuesta = await fetch(`${API_URL}/roles`);
+    const datos = await respuesta.json();
 
-  const demoPasswords = {
-    "Admin": "admin123",
-    "Supervisor": "super123",
-    "Asesor de Soporte": "asesor123",
-    "Analista de Datos": "analista123"
-  };
+    if (datos.success && datos.roles && datos.roles.length > 0) {
+      listaRolesBD = datos.roles;
+      contenedorBotones.innerHTML = listaRolesBD.map((rol, index) => `
+        <button type="button" data-role="${rol.nombre_rol}" class="role-btn px-3 py-1 text-xs rounded-md font-medium transition-all ${index === 0 ? 'bg-blue-600 text-white shadow-sm' : 'bg-white text-slate-600 border border-slate-200'}">
+          ${rol.nombre_rol}
+        </button>
+      `).join("");
 
-  buttons.forEach(btn => {
-    btn.addEventListener("click", () => {
-      buttons.forEach(b => {
-        b.className = "role-btn px-3 py-1 text-xs rounded-md font-medium transition-all bg-white text-slate-600 border border-slate-200";
+      const botones = contenedorBotones.querySelectorAll("button");
+      botones.forEach(btn => {
+        btn.addEventListener("click", () => {
+          botones.forEach(b => {
+            b.className = "role-btn px-3 py-1 text-xs rounded-md font-medium transition-all bg-white text-slate-600 border border-slate-200";
+          });
+          btn.className = "role-btn active px-3 py-1 text-xs rounded-md font-medium transition-all bg-blue-600 text-white shadow-sm";
+          currentRole = btn.getAttribute("data-role");
+        });
       });
-      btn.className = "role-btn active px-3 py-1 text-xs rounded-md font-medium transition-all bg-blue-600 text-white shadow-sm";
-      currentRole = btn.getAttribute("data-role");
-      
-      if (emailInput && demoEmails[currentRole]) emailInput.value = demoEmails[currentRole];
-      if (passwordInput && demoPasswords[currentRole]) passwordInput.value = demoPasswords[currentRole];
-    });
-  });
+    } else {
+      contenedorBotones.innerHTML = `<span class="text-xs text-slate-400">No hay roles registrados aún en la tabla 'rol'.</span>`;
+    }
+  } catch (error) {
+    contenedorBotones.innerHTML = `<span class="text-xs text-rose-500">Sin conexión con la base de datos MySQL.</span>`;
+  }
 }
 
 // ============================================================================
-// CONEXIÓN ASÍNCRONA A MYSQL: AUTENTICACIÓN DE USUARIOS
+// CONEXIÓN ASÍNCRONA A MYSQL: AUTENTICACIÓN DE USUARIOS (Sin usuarios quemados)
 // ============================================================================
 async function handleLoginSubmit() {
   const email = document.getElementById("login-email").value;
@@ -112,10 +121,8 @@ async function handleLoginSubmit() {
   const submitBtn = document.getElementById("login-submit-btn");
 
   try {
-    // Deshabilitar botón durante el proceso
     if (submitBtn) submitBtn.disabled = true;
 
-    // Enviar solicitud POST al backend Express + MySQL
     const response = await fetch(`${API_URL}/login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -125,9 +132,9 @@ async function handleLoginSubmit() {
     const data = await response.json();
 
     if (data.success) {
-      // Guardar usuario autenticado
+      // Guardar usuario y rol exacto como vienen de la Base de Datos
       currentUser = data.user;
-      currentRole = data.user.nombre_rol || currentRole;
+      currentRole = data.user.nombre_rol;
 
       // Ocultar login y mostrar loader
       document.getElementById("view-login").classList.add("hidden");
@@ -136,38 +143,27 @@ async function handleLoginSubmit() {
       setTimeout(() => {
         document.getElementById("view-loader").classList.add("hidden");
         document.getElementById("view-app").classList.remove("hidden");
-        
-        // Actualizar nombres en Sidebar
+
+        // Actualizar datos reales del usuario autenticado en el Sidebar
         document.getElementById("sidebar-role-name").textContent = currentUser.nombre_rol;
         document.getElementById("user-role-badge").textContent = currentUser.nombre_rol;
-        
-        const avatar = document.querySelector("#view-app .font-bold.text-sm");
+
+        const avatar = document.getElementById("sidebar-user-avatar");
         if (avatar) avatar.textContent = getInitials(currentUser.nombre);
 
-        const nameEl = document.querySelector("#view-app .font-semibold.text-white");
+        const nameEl = document.getElementById("sidebar-user-name");
         if (nameEl) nameEl.textContent = currentUser.nombre;
 
         renderSidebarNav();
         switchModule("Inicio");
-      }, 1000);
+      }, 800);
 
     } else {
       alert(`⚠️ Error de Autenticación: ${data.message}`);
     }
 
   } catch (error) {
-    console.warn("API Backend offline o sin responder, usando modo simulación local:", error);
-    // Modo Fallback si la API no está corriendo
-    currentUser = { id_usuario: 1, nombre: "Usuario Demo", correo: email, nombre_rol: currentRole };
-    document.getElementById("view-login").classList.add("hidden");
-    document.getElementById("view-loader").classList.remove("hidden");
-
-    setTimeout(() => {
-      document.getElementById("view-loader").classList.add("hidden");
-      document.getElementById("view-app").classList.remove("hidden");
-      renderSidebarNav();
-      switchModule("Inicio");
-    }, 1000);
+    alert("❌ No se pudo conectar con el servidor Laravel / MySQL. Verifica que la base de datos esté activa.");
   } finally {
     if (submitBtn) submitBtn.disabled = false;
   }
@@ -242,6 +238,9 @@ async function switchModule(mod) {
     fetchDashboardData();
   } else if (mod === "Llamada") {
     container.innerHTML = renderLlamadaModule();
+  } else if (mod === "Usuarios") {
+    container.innerHTML = renderizarModuloUsuarios();
+    await cargarDatosUsuariosYRoles();
   } else {
     container.innerHTML = renderGenericModule(mod);
   }
@@ -480,6 +479,418 @@ function renderGenericModule(title) {
       <p class="text-slate-500 text-sm max-w-md mx-auto">Conectado a la base de datos MySQL 'time_called'.</p>
     </div>
   `;
+}
+
+// ============================================================================
+// MÓDULO CRUD DE USUARIOS Y ROLES (Conectado a MySQL tablas 'usuario' y 'rol')
+// ============================================================================
+
+// 1. Estructura visual HTML del módulo de Usuarios y Roles
+function renderizarModuloUsuarios() {
+  return `
+    <div class="space-y-8">
+
+      <!-- SECCIÓN 1: GESTIÓN DE USUARIOS (CRUD COMPLETO) -->
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        
+        <!-- Formulario Crear / Editar Usuario -->
+        <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm h-fit">
+          <div class="flex items-center justify-between mb-4">
+            <h3 id="titulo-form-usuario" class="font-bold text-slate-900 text-base">Registrar Nuevo Usuario</h3>
+            <button type="button" id="btn-cancelar-edicion" onclick="limpiarFormularioUsuario()" class="hidden text-xs text-slate-500 hover:text-slate-800 underline">
+              Cancelar edición
+            </button>
+          </div>
+
+          <form id="form-usuario" onsubmit="event.preventDefault(); guardarUsuario();" class="space-y-4">
+            <input type="hidden" id="usuario-id" value="">
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Nombre completo</label>
+              <input type="text" id="usuario-nombre" required placeholder="Ej: Laura Gómez" class="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs bg-slate-50 outline-none focus:border-blue-600">
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Correo electrónico</label>
+              <input type="email" id="usuario-correo" required placeholder="Ej: laura@timecalled.com" class="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs bg-slate-50 outline-none focus:border-blue-600">
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">
+                Contraseña <span id="ayuda-password" class="text-[11px] font-normal text-slate-400"></span>
+              </label>
+              <input type="password" id="usuario-password" required placeholder="Ingresa la contraseña" class="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs bg-slate-50 outline-none focus:border-blue-600">
+            </div>
+
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Rol (Desde BD)</label>
+                <select id="usuario-rol" required class="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs bg-slate-50 outline-none focus:border-blue-600">
+                  <option value="">Cargando...</option>
+                </select>
+              </div>
+
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Estado</label>
+                <select id="usuario-estado" required class="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs bg-slate-50 outline-none focus:border-blue-600">
+                  <option value="Activo">Activo</option>
+                  <option value="Inactivo">Inactivo</option>
+                </select>
+              </div>
+            </div>
+
+            <button type="submit" id="btn-guardar-usuario" class="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded-lg transition-all shadow-sm">
+              Guardar Usuario
+            </button>
+          </form>
+        </div>
+
+        <!-- Tabla de Usuarios Registrados en MySQL -->
+        <div class="lg:col-span-2 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+          <div class="flex items-center justify-between mb-4">
+            <div>
+              <h3 class="font-bold text-slate-900 text-base">Lista de Usuarios (Tabla: usuario)</h3>
+              <p class="text-xs text-slate-500">Datos consultados directamente desde la base de datos MySQL</p>
+            </div>
+            <button onclick="cargarDatosUsuariosYRoles()" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all">
+              <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+              <span>Actualizar</span>
+            </button>
+          </div>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs">
+              <thead class="bg-slate-50 text-slate-500 font-semibold border-b border-slate-200">
+                <tr>
+                  <th class="p-3">ID</th>
+                  <th class="p-3">Nombre</th>
+                  <th class="p-3">Correo</th>
+                  <th class="p-3">Rol</th>
+                  <th class="p-3">Estado</th>
+                  <th class="p-3 text-right">Acciones</th>
+                </tr>
+              </thead>
+              <tbody id="tabla-usuarios-body" class="divide-y divide-slate-100">
+                <tr>
+                  <td colspan="6" class="p-4 text-center text-slate-400">Cargando usuarios desde MySQL...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- SECCIÓN 2: GESTIÓN DE ROLES (CRUD TABLA 'rol') -->
+      <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-4 border-b border-slate-100 pb-4">
+          <div>
+            <h3 class="font-bold text-slate-900 text-base">Roles del Sistema (Tabla: rol)</h3>
+            <p class="text-xs text-slate-500">Administra los roles disponibles para asignar a los usuarios</p>
+          </div>
+
+          <form onsubmit="event.preventDefault(); guardarRol();" class="flex items-center gap-2">
+            <input type="hidden" id="rol-id" value="">
+            <input type="text" id="rol-nombre" required placeholder="Nombre del nuevo rol..." class="px-3 py-2 rounded-lg border border-slate-200 text-xs bg-slate-50 outline-none focus:border-blue-600 w-56">
+            <button type="submit" id="btn-guardar-rol" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-lg transition-all">
+              Agregar Rol
+            </button>
+            <button type="button" id="btn-cancelar-rol" onclick="limpiarFormularioRol()" class="hidden px-3 py-2 bg-slate-200 text-slate-700 text-xs rounded-lg">
+              Cancelar
+            </button>
+          </form>
+        </div>
+
+        <div id="lista-roles-contenedor" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+          <div class="text-xs text-slate-400">Cargando roles...</div>
+        </div>
+      </div>
+
+    </div>
+  `;
+}
+
+// 2. Consultar Usuarios y Roles al Backend Laravel
+async function cargarDatosUsuariosYRoles() {
+  try {
+    const [resRoles, resUsuarios] = await Promise.all([
+      fetch(`${API_URL}/roles`),
+      fetch(`${API_URL}/usuarios`)
+    ]);
+
+    const dataRoles = await resRoles.json();
+    const dataUsuarios = await resUsuarios.json();
+
+    if (dataRoles.success) {
+      listaRolesBD = dataRoles.roles || [];
+      actualizarSelectRoles();
+      pintarTarjetasRoles();
+    }
+
+    if (dataUsuarios.success) {
+      listaUsuariosBD = dataUsuarios.usuarios || [];
+      pintarTablaUsuarios();
+    }
+
+    lucide.createIcons();
+  } catch (error) {
+    console.error("Error al cargar usuarios y roles desde MySQL:", error);
+  }
+}
+
+// 3. Llenar el <select> de roles con los datos reales de la tabla 'rol'
+function actualizarSelectRoles() {
+  const selectRol = document.getElementById("usuario-rol");
+  if (!selectRol) return;
+
+  if (listaRolesBD.length === 0) {
+    selectRol.innerHTML = `<option value="">Sin roles en BD</option>`;
+    return;
+  }
+
+  selectRol.innerHTML = listaRolesBD.map(r => `
+    <option value="${r.id_rol}">${r.nombre_rol}</option>
+  `).join("");
+}
+
+// 4. Pintar las filas de la tabla de usuarios
+function pintarTablaUsuarios() {
+  const tbody = document.getElementById("tabla-usuarios-body");
+  if (!tbody) return;
+
+  if (listaUsuariosBD.length === 0) {
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="6" class="p-6 text-center text-slate-400">No hay usuarios registrados en la tabla 'usuario'.</td>
+      </tr>
+    `;
+    return;
+  }
+
+  tbody.innerHTML = listaUsuariosBD.map(u => `
+    <tr class="hover:bg-slate-50/80 transition-all">
+      <td class="p-3 font-mono font-bold text-slate-600">#${u.id_usuario}</td>
+      <td class="p-3 font-semibold text-slate-900">${u.nombre}</td>
+      <td class="p-3 text-slate-600">${u.correo}</td>
+      <td class="p-3">
+        <span class="px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 font-medium text-[11px] border border-blue-200">
+          ${u.nombre_rol || 'Sin rol'}
+        </span>
+      </td>
+      <td class="p-3">
+        <span class="px-2.5 py-0.5 rounded-full font-semibold text-[10px] ${u.estado === 'Activo' ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}">
+          ${u.estado}
+        </span>
+      </td>
+      <td class="p-3 text-right space-x-1">
+        <button onclick="prepararEdicionUsuario(${u.id_usuario})" class="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 rounded-md font-medium text-[11px] transition-all">
+          Editar
+        </button>
+        <button onclick="eliminarUsuario(${u.id_usuario})" class="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-md font-medium text-[11px] transition-all">
+          Eliminar
+        </button>
+      </td>
+    </tr>
+  `).join("");
+}
+
+// 5. Crear o Actualizar un Usuario (POST o PUT a /api/usuarios)
+async function guardarUsuario() {
+  const idUsuario = document.getElementById("usuario-id").value;
+  const nombre = document.getElementById("usuario-nombre").value.trim();
+  const correo = document.getElementById("usuario-correo").value.trim();
+  const password = document.getElementById("usuario-password").value.trim();
+  const idRol = document.getElementById("usuario-rol").value;
+  const estado = document.getElementById("usuario-estado").value;
+
+  const esEdicion = idUsuario !== "";
+  const url = esEdicion ? `${API_URL}/usuarios/${idUsuario}` : `${API_URL}/usuarios`;
+  const metodo = esEdicion ? "PUT" : "POST";
+
+  try {
+    const respuesta = await fetch(url, {
+      method: metodo,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        nombre: nombre,
+        correo: correo,
+        contraseña: password,
+        id_rol: idRol,
+        estado: estado
+      })
+    });
+
+    const resultado = await respuesta.json();
+
+    if (resultado.success) {
+      alert(`✅ ${resultado.message}`);
+      limpiarFormularioUsuario();
+      await cargarDatosUsuariosYRoles();
+    } else {
+      alert(`⚠️ ${resultado.message}`);
+    }
+  } catch (error) {
+    alert("❌ Error al comunicarse con el servidor Laravel.");
+  }
+}
+
+// 6. Cargar los datos de un usuario en el formulario para editarlo
+function prepararEdicionUsuario(idUsuario) {
+  const usuario = listaUsuariosBD.find(u => u.id_usuario == idUsuario);
+  if (!usuario) return;
+
+  document.getElementById("usuario-id").value = usuario.id_usuario;
+  document.getElementById("usuario-nombre").value = usuario.nombre;
+  document.getElementById("usuario-correo").value = usuario.correo;
+  document.getElementById("usuario-rol").value = usuario.id_rol;
+  document.getElementById("usuario-estado").value = usuario.estado;
+
+  // En edición la contraseña es opcional
+  const inputPassword = document.getElementById("usuario-password");
+  inputPassword.value = "";
+  inputPassword.required = false;
+  document.getElementById("ayuda-password").textContent = "(Opcional: déjala en blanco para no cambiarla)";
+
+  document.getElementById("titulo-form-usuario").textContent = `Editar Usuario #${usuario.id_usuario}`;
+  document.getElementById("btn-guardar-usuario").textContent = "Actualizar Usuario";
+  document.getElementById("btn-cancelar-edicion").classList.remove("hidden");
+}
+
+// 7. Limpiar el formulario de usuario y volver a modo creación
+function limpiarFormularioUsuario() {
+  document.getElementById("usuario-id").value = "";
+  document.getElementById("usuario-nombre").value = "";
+  document.getElementById("usuario-correo").value = "";
+
+  const inputPassword = document.getElementById("usuario-password");
+  inputPassword.value = "";
+  inputPassword.required = true;
+  document.getElementById("ayuda-password").textContent = "";
+
+  document.getElementById("usuario-estado").value = "Activo";
+  document.getElementById("titulo-form-usuario").textContent = "Registrar Nuevo Usuario";
+  document.getElementById("btn-guardar-usuario").textContent = "Guardar Usuario";
+  document.getElementById("btn-cancelar-edicion").classList.add("hidden");
+}
+
+// 8. Eliminar un usuario de la base de datos (DELETE /api/usuarios/{id})
+async function eliminarUsuario(idUsuario) {
+  if (!confirm(`¿Estás seguro de que deseas eliminar al usuario #${idUsuario}?`)) {
+    return;
+  }
+
+  try {
+    const respuesta = await fetch(`${API_URL}/usuarios/${idUsuario}`, {
+      method: "DELETE"
+    });
+    const resultado = await respuesta.json();
+
+    if (resultado.success) {
+      alert(`✅ ${resultado.message}`);
+      await cargarDatosUsuariosYRoles();
+    } else {
+      alert(`⚠️ ${resultado.message}`);
+    }
+  } catch (error) {
+    alert("❌ Error al intentar eliminar el usuario.");
+  }
+}
+
+// 9. Pintar las tarjetas de roles y botones de editar/eliminar rol
+function pintarTarjetasRoles() {
+  const contenedor = document.getElementById("lista-roles-contenedor");
+  if (!contenedor) return;
+
+  if (listaRolesBD.length === 0) {
+    contenedor.innerHTML = `<div class="text-xs text-slate-400">No hay roles registrados en la base de datos.</div>`;
+    return;
+  }
+
+  contenedor.innerHTML = listaRolesBD.map(r => `
+    <div class="p-3.5 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between">
+      <div>
+        <div class="text-[10px] font-mono text-slate-400">ID Rol: #${r.id_rol}</div>
+        <div class="text-xs font-bold text-slate-800">${r.nombre_rol}</div>
+      </div>
+      <div class="flex items-center gap-1">
+        <button onclick="prepararEdicionRol(${r.id_rol})" class="px-2 py-1 text-[11px] bg-white border border-slate-200 hover:bg-amber-50 text-amber-700 rounded-md font-medium">
+          Editar
+        </button>
+        <button onclick="eliminarRol(${r.id_rol})" class="px-2 py-1 text-[11px] bg-white border border-slate-200 hover:bg-rose-50 text-rose-700 rounded-md font-medium">
+          Borrar
+        </button>
+      </div>
+    </div>
+  `).join("");
+}
+
+// 10. Crear o Actualizar un Rol (POST o PUT a /api/roles)
+async function guardarRol() {
+  const idRol = document.getElementById("rol-id").value;
+  const nombreRol = document.getElementById("rol-nombre").value.trim();
+
+  const esEdicion = idRol !== "";
+  const url = esEdicion ? `${API_URL}/roles/${idRol}` : `${API_URL}/roles`;
+  const metodo = esEdicion ? "PUT" : "POST";
+
+  try {
+    const respuesta = await fetch(url, {
+      method: metodo,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nombre_rol: nombreRol })
+    });
+
+    const resultado = await respuesta.json();
+
+    if (resultado.success) {
+      alert(`✅ ${resultado.message}`);
+      limpiarFormularioRol();
+      await cargarDatosUsuariosYRoles();
+    } else {
+      alert(`⚠️ ${resultado.message}`);
+    }
+  } catch (error) {
+    alert("❌ Error al guardar el rol.");
+  }
+}
+
+// 11. Preparar edición de un rol
+function prepararEdicionRol(idRol) {
+  const rol = listaRolesBD.find(r => r.id_rol == idRol);
+  if (!rol) return;
+
+  document.getElementById("rol-id").value = rol.id_rol;
+  document.getElementById("rol-nombre").value = rol.nombre_rol;
+  document.getElementById("btn-guardar-rol").textContent = "Actualizar Rol";
+  document.getElementById("btn-cancelar-rol").classList.remove("hidden");
+}
+
+// 12. Limpiar formulario de rol
+function limpiarFormularioRol() {
+  document.getElementById("rol-id").value = "";
+  document.getElementById("rol-nombre").value = "";
+  document.getElementById("btn-guardar-rol").textContent = "Agregar Rol";
+  document.getElementById("btn-cancelar-rol").classList.add("hidden");
+}
+
+// 13. Eliminar un rol (DELETE /api/roles/{id})
+async function eliminarRol(idRol) {
+  if (!confirm(`¿Deseas eliminar el rol #${idRol}?`)) return;
+
+  try {
+    const respuesta = await fetch(`${API_URL}/roles/${idRol}`, {
+      method: "DELETE"
+    });
+    const resultado = await respuesta.json();
+
+    if (resultado.success) {
+      alert(`✅ ${resultado.message}`);
+      await cargarDatosUsuariosYRoles();
+    } else {
+      alert(`⚠️ ${resultado.message}`);
+    }
+  } catch (error) {
+    alert("❌ Error al eliminar el rol.");
+  }
 }
 
 // Formato de temporizador

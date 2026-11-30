@@ -71,14 +71,11 @@
         <h2 class="text-2xl font-bold text-slate-900 mb-1">Bienvenido</h2>
         <p class="text-sm text-slate-500 mb-6">Ingresa tus credenciales para acceder a la plataforma</p>
 
-        <!-- Selector de Rol Demo -->
+        <!-- Selector de Rol Dinámico (Cargado desde Base de Datos tabla 'rol') -->
         <div class="mb-5 p-3 rounded-xl bg-slate-50 border border-slate-200">
-          <label class="block text-xs font-semibold text-slate-500 mb-2">DEMO — Selecciona un rol:</label>
+          <label class="block text-xs font-semibold text-slate-500 mb-2">Roles registrados en la Base de Datos:</label>
           <div class="flex flex-wrap gap-1.5" id="role-buttons">
-            <button type="button" data-role="Admin" class="role-btn active px-3 py-1 text-xs rounded-md font-medium transition-all bg-blue-600 text-white">Admin</button>
-            <button type="button" data-role="Supervisor" class="role-btn px-3 py-1 text-xs rounded-md font-medium transition-all bg-white text-slate-600 border border-slate-200">Supervisor</button>
-            <button type="button" data-role="Asesor de Soporte" class="role-btn px-3 py-1 text-xs rounded-md font-medium transition-all bg-white text-slate-600 border border-slate-200">Asesor de Soporte</button>
-            <button type="button" data-role="Analista de Datos" class="role-btn px-3 py-1 text-xs rounded-md font-medium transition-all bg-white text-slate-600 border border-slate-200">Analista de Datos</button>
+            <span class="text-xs text-slate-400 italic">Cargando roles desde MySQL...</span>
           </div>
         </div>
 
@@ -86,13 +83,13 @@
         <form id="login-form" onsubmit="event.preventDefault(); handleLoginSubmit();">
           <div class="mb-4">
             <label class="block text-xs font-semibold text-slate-700 mb-1">Correo electrónico</label>
-            <input type="email" id="login-email" value="admin@timecalled.com" required class="w-full px-4 py-2.5 rounded-lg border border-slate-200 text-sm outline-none focus:border-blue-600 transition-all bg-slate-50">
+            <input type="email" id="login-email" placeholder="ejemplo@timecalled.com" required class="w-full px-4 py-2.5 rounded-lg border border-slate-200 text-sm outline-none focus:border-blue-600 transition-all bg-slate-50">
           </div>
 
           <div class="mb-2">
             <label class="block text-xs font-semibold text-slate-700 mb-1">Contraseña</label>
             <div class="relative">
-              <input type="password" id="login-password" value="admin123" required class="w-full px-4 py-2.5 rounded-lg border border-slate-200 text-sm outline-none focus:border-blue-600 transition-all bg-slate-50 pr-10">
+              <input type="password" id="login-password" placeholder="Ingresa tu contraseña" required class="w-full px-4 py-2.5 rounded-lg border border-slate-200 text-sm outline-none focus:border-blue-600 transition-all bg-slate-50 pr-10">
               <button type="button" onclick="togglePasswordVisibility()" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
                 <i data-lucide="eye" id="eye-icon" class="w-4 h-4"></i>
               </button>
@@ -153,15 +150,15 @@
         <!-- Generado dinámicamente según el rol -->
       </nav>
 
-      <!-- Usuario y Logout -->
+      <!-- Usuario Autenticado (Cargado desde Base de Datos) y Logout -->
       <div class="p-4 border-t border-slate-800 flex items-center justify-between">
         <div class="flex items-center gap-3">
-          <div class="w-9 h-9 rounded-full bg-blue-600/30 border border-blue-500/30 flex items-center justify-center text-blue-400 font-bold text-sm">
-            CM
+          <div id="sidebar-user-avatar" class="w-9 h-9 rounded-full bg-blue-600/30 border border-blue-500/30 flex items-center justify-center text-blue-400 font-bold text-sm">
+            --
           </div>
           <div>
-            <div class="text-xs font-semibold text-white">Carlos Mendoza</div>
-            <div class="text-[11px] text-slate-400" id="sidebar-role-name">Administrador</div>
+            <div id="sidebar-user-name" class="text-xs font-semibold text-white">Sin sesión</div>
+            <div class="text-[11px] text-slate-400" id="sidebar-role-name">Sin rol</div>
           </div>
         </div>
         <button onclick="handleLogout()" class="p-2 text-slate-400 hover:text-rose-400 rounded-lg hover:bg-slate-800 transition-all" title="Cerrar sesión">
