@@ -11,9 +11,10 @@ let currentUser = null;
 let currentRole = "";
 let activeModule = "Inicio";
 
-// Listas en memoria cargadas desde MySQL (Tablas 'usuario' y 'rol')
+// Listas en memoria cargadas desde MySQL (Tablas 'users', 'rol' y 'cliente')
 let listaUsuariosBD = [];
 let listaRolesBD = [];
+let listaClientesBD = [];
 
 // Estado de la Llamada Telefónica en Vivo
 let isCallActive = false;
@@ -47,7 +48,6 @@ let callHistory = [];
 
 // Inicialización al cargar la página
 document.addEventListener("DOMContentLoaded", () => {
-  cargarRolesEnLogin();
   updateLiveClock();
   setInterval(updateLiveClock, 1000);
 });
@@ -73,43 +73,6 @@ function togglePasswordVisibility() {
     icon.setAttribute("data-lucide", "eye");
   }
   lucide.createIcons();
-}
-
-// ============================================================================
-// CARGA DINÁMICA DE ROLES EN EL LOGIN (Sin datos quemados)
-// ============================================================================
-async function cargarRolesEnLogin() {
-  const contenedorBotones = document.getElementById("role-buttons");
-  if (!contenedorBotones) return;
-
-  try {
-    const respuesta = await fetch(`${API_URL}/roles`);
-    const datos = await respuesta.json();
-
-    if (datos.success && datos.roles && datos.roles.length > 0) {
-      listaRolesBD = datos.roles;
-      contenedorBotones.innerHTML = listaRolesBD.map((rol, index) => `
-        <button type="button" data-role="${rol.nombre_rol}" class="role-btn px-3 py-1 text-xs rounded-md font-medium transition-all ${index === 0 ? 'bg-blue-600 text-white shadow-sm' : 'bg-white text-slate-600 border border-slate-200'}">
-          ${rol.nombre_rol}
-        </button>
-      `).join("");
-
-      const botones = contenedorBotones.querySelectorAll("button");
-      botones.forEach(btn => {
-        btn.addEventListener("click", () => {
-          botones.forEach(b => {
-            b.className = "role-btn px-3 py-1 text-xs rounded-md font-medium transition-all bg-white text-slate-600 border border-slate-200";
-          });
-          btn.className = "role-btn active px-3 py-1 text-xs rounded-md font-medium transition-all bg-blue-600 text-white shadow-sm";
-          currentRole = btn.getAttribute("data-role");
-        });
-      });
-    } else {
-      contenedorBotones.innerHTML = `<span class="text-xs text-slate-400">No hay roles registrados aún en la tabla 'rol'.</span>`;
-    }
-  } catch (error) {
-    contenedorBotones.innerHTML = `<span class="text-xs text-rose-500">Sin conexión con la base de datos MySQL.</span>`;
-  }
 }
 
 // ============================================================================
@@ -241,6 +204,9 @@ async function switchModule(mod) {
   } else if (mod === "Usuarios") {
     container.innerHTML = renderizarModuloUsuarios();
     await cargarDatosUsuariosYRoles();
+  } else if (mod === "Clientes") {
+    container.innerHTML = renderizarModuloClientes();
+    await cargarClientesBD();
   } else {
     container.innerHTML = renderGenericModule(mod);
   }
@@ -482,6 +448,205 @@ function renderGenericModule(title) {
 }
 
 // ============================================================================
+// MÓDULO INTERACTIVO: GESTIÓN DE CLIENTES (CRUD CON MYSQL)
+// ============================================================================
+
+function renderizarModuloClientes() {
+  return `
+    <div class="space-y-6">
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+
+        <!-- Formulario para Crear o Editar Cliente -->
+        <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm h-fit">
+          <div class="flex items-center justify-between mb-4 border-b border-slate-100 pb-3">
+            <h3 class="font-bold text-slate-900 text-base" id="titulo-form-cliente">Nuevo Cliente</h3>
+            <button type="button" id="btn-cancelar-cliente" onclick="limpiarFormularioCliente()" class="hidden text-xs text-slate-500 hover:text-slate-800 underline">
+              Cancelar
+            </button>
+          </div>
+
+          <form id="form-cliente" onsubmit="event.preventDefault(); guardarCliente();" class="space-y-3.5">
+            <input type="hidden" id="cliente-id" value="">
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Identificación</label>
+              <input type="text" id="cliente-identificacion" required placeholder="Ej: 1098765432" class="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs bg-slate-50 outline-none focus:border-blue-600">
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Nombre completo</label>
+              <input type="text" id="cliente-nombre" required placeholder="Ej: Roberto Peña" class="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs bg-slate-50 outline-none focus:border-blue-600">
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Teléfono de contacto</label>
+              <input type="text" id="cliente-telefono" required placeholder="Ej: +57 300 123 4567" class="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs bg-slate-50 outline-none focus:border-blue-600">
+            </div>
+
+            <button type="submit" id="btn-guardar-cliente" class="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded-lg transition-all shadow-sm">
+              Guardar Cliente
+            </button>
+          </form>
+        </div>
+
+        <!-- Tabla de Clientes Registrados en MySQL -->
+        <div class="lg:col-span-2 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+          <div class="flex items-center justify-between mb-4">
+            <div>
+              <h3 class="font-bold text-slate-900 text-base">Directorio de Clientes</h3>
+              <p class="text-xs text-slate-500">Clientes registrados y consultados desde MySQL</p>
+            </div>
+            <button onclick="cargarClientesBD()" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all">
+              <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+              <span>Actualizar</span>
+            </button>
+          </div>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs">
+              <thead class="bg-slate-50 text-slate-500 font-semibold border-b border-slate-200">
+                <tr>
+                  <th class="p-3">ID</th>
+                  <th class="p-3">Identificación</th>
+                  <th class="p-3">Nombre</th>
+                  <th class="p-3">Teléfono</th>
+                  <th class="p-3 text-right">Acciones</th>
+                </tr>
+              </thead>
+              <tbody id="tabla-clientes-body" class="divide-y divide-slate-100">
+                <tr>
+                  <td colspan="5" class="p-4 text-center text-slate-400">Cargando clientes desde MySQL...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  `;
+}
+
+async function cargarClientesBD() {
+  try {
+    const res = await fetch(`${API_URL}/clientes`);
+    const data = await res.json();
+
+    if (data.success) {
+      listaClientesBD = data.clientes || [];
+      pintarTablaClientes();
+    }
+
+    lucide.createIcons();
+  } catch (error) {
+    console.error("Error al cargar clientes desde MySQL:", error);
+  }
+}
+
+function pintarTablaClientes() {
+  const tbody = document.getElementById("tabla-clientes-body");
+  if (!tbody) return;
+
+  if (listaClientesBD.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="5" class="p-6 text-center text-slate-400">No hay clientes registrados en la base de datos.</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = listaClientesBD.map(c => `
+    <tr class="hover:bg-slate-50/70">
+      <td class="p-3 font-mono text-slate-500">#${c.id_cliente}</td>
+      <td class="p-3 font-mono text-slate-700">${c.identificacion}</td>
+      <td class="p-3 font-semibold text-slate-900">${c.nombre}</td>
+      <td class="p-3 font-mono text-slate-600">${c.telefono_contacto}</td>
+      <td class="p-3 text-right space-x-1">
+        <button onclick="prepararEdicionCliente(${c.id_cliente})" class="px-2.5 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-700 font-medium text-[11px] transition-all">
+          Editar
+        </button>
+        <button onclick="eliminarCliente(${c.id_cliente})" class="px-2.5 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 font-medium text-[11px] transition-all">
+          Eliminar
+        </button>
+      </td>
+    </tr>
+  `).join("");
+}
+
+async function guardarCliente() {
+  const id = document.getElementById("cliente-id").value;
+  const identificacion = document.getElementById("cliente-identificacion").value.trim();
+  const nombre = document.getElementById("cliente-nombre").value.trim();
+  const telefono_contacto = document.getElementById("cliente-telefono").value.trim();
+
+  const esEdicion = Boolean(id);
+  const url = esEdicion ? `${API_URL}/clientes/${id}` : `${API_URL}/clientes`;
+  const metodo = esEdicion ? "PUT" : "POST";
+
+  try {
+    const res = await fetch(url, {
+      method: metodo,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ identificacion, nombre, telefono_contacto })
+    });
+
+    const data = await res.json();
+
+    if (data.success) {
+      alert(data.message);
+      limpiarFormularioCliente();
+      await cargarClientesBD();
+    } else {
+      alert(`⚠️ ${data.message}`);
+    }
+  } catch (error) {
+    alert("Error de conexión con el servidor al guardar cliente.");
+  }
+}
+
+function prepararEdicionCliente(idCliente) {
+  const cliente = listaClientesBD.find(c => c.id_cliente == idCliente);
+  if (!cliente) return;
+
+  document.getElementById("cliente-id").value = cliente.id_cliente;
+  document.getElementById("cliente-identificacion").value = cliente.identificacion;
+  document.getElementById("cliente-nombre").value = cliente.nombre;
+  document.getElementById("cliente-telefono").value = cliente.telefono_contacto;
+
+  document.getElementById("titulo-form-cliente").textContent = "Editar Cliente";
+  document.getElementById("btn-guardar-cliente").textContent = "Actualizar Cliente";
+  document.getElementById("btn-cancelar-cliente").classList.remove("hidden");
+}
+
+function limpiarFormularioCliente() {
+  document.getElementById("cliente-id").value = "";
+  document.getElementById("cliente-identificacion").value = "";
+  document.getElementById("cliente-nombre").value = "";
+  document.getElementById("cliente-telefono").value = "";
+
+  document.getElementById("titulo-form-cliente").textContent = "Nuevo Cliente";
+  document.getElementById("btn-guardar-cliente").textContent = "Guardar Cliente";
+  document.getElementById("btn-cancelar-cliente").classList.add("hidden");
+}
+
+async function eliminarCliente(idCliente) {
+  if (!confirm("¿Seguro que deseas eliminar este cliente?")) return;
+
+  try {
+    const res = await fetch(`${API_URL}/clientes/${idCliente}`, {
+      method: "DELETE"
+    });
+    const data = await res.json();
+
+    if (data.success) {
+      alert(data.message);
+      await cargarClientesBD();
+    } else {
+      alert(`⚠️ ${data.message}`);
+    }
+  } catch (error) {
+    alert("Error de conexión al intentar eliminar el cliente.");
+  }
+}
+
+// ============================================================================
 // MÓDULO CRUD DE USUARIOS Y ROLES (Conectado a MySQL tablas 'usuario' y 'rol')
 // ============================================================================
 
@@ -524,7 +689,7 @@ function renderizarModuloUsuarios() {
 
             <div class="grid grid-cols-2 gap-3">
               <div>
-                <label class="block text-xs font-semibold text-slate-700 mb-1">Rol (Desde BD)</label>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Rol</label>
                 <select id="usuario-rol" required class="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs bg-slate-50 outline-none focus:border-blue-600">
                   <option value="">Cargando...</option>
                 </select>

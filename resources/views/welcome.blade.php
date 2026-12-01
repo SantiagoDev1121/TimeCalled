@@ -71,14 +71,6 @@
         <h2 class="text-2xl font-bold text-slate-900 mb-1">Bienvenido</h2>
         <p class="text-sm text-slate-500 mb-6">Ingresa tus credenciales para acceder a la plataforma</p>
 
-        <!-- Selector de Rol Dinámico (Cargado desde Base de Datos tabla 'rol') -->
-        <div class="mb-5 p-3 rounded-xl bg-slate-50 border border-slate-200">
-          <label class="block text-xs font-semibold text-slate-500 mb-2">Roles registrados en la Base de Datos:</label>
-          <div class="flex flex-wrap gap-1.5" id="role-buttons">
-            <span class="text-xs text-slate-400 italic">Cargando roles desde MySQL...</span>
-          </div>
-        </div>
-
         <!-- Formulario -->
         <form id="login-form" onsubmit="event.preventDefault(); handleLoginSubmit();">
           <div class="mb-4">

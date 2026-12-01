@@ -14,7 +14,7 @@ Route::get('/', function () {
 // ============================================================================
 Route::prefix('api')->group(function () {
     
-    // 1. POST /api/login - Soporta tanto la tabla 'usuario' como 'users'
+    // 1. POST /api/login - Autenticación contra la tabla 'users' de Laravel + 'rol'
     Route::post('/login', function (Request $request) {
         $correo = trim($request->input('correo', $request->input('email', '')));
         $contraseña = trim($request->input('contraseña', $request->input('contrasena', $request->input('password', ''))));
@@ -27,54 +27,30 @@ Route::prefix('api')->group(function () {
         }
 
         try {
-            // 1. Intentar autenticar contra la tabla 'usuario' (TimeCalled nativa)
-            $user = DB::table('usuario')
-                ->join('rol', 'usuario.id_rol', '=', 'rol.id_rol')
-                ->where('usuario.correo', $correo)
-                ->where('usuario.contraseña', $contraseña)
-                ->where('usuario.estado', 'Activo')
+            $user = DB::table('users')
+                ->leftJoin('rol', 'users.id_rol', '=', 'rol.id_rol')
+                ->where('users.email', $correo)
+                ->where('users.estado', 'Activo')
                 ->select(
-                    'usuario.id_usuario',
-                    'usuario.nombre',
-                    'usuario.correo',
-                    'usuario.estado',
-                    'rol.id_rol',
+                    'users.id',
+                    'users.name',
+                    'users.email',
+                    'users.password',
+                    'users.id_rol',
                     'rol.nombre_rol'
                 )
                 ->first();
 
-            if ($user) {
-                // Registrar inicio de sesión en tabla 'sesion'
-                DB::table('sesion')->insert([
-                    'fecha_inicio' => now(),
-                    'id_usuario' => $user->id_usuario
-                ]);
-
+            if ($user && Hash::check($contraseña, $user->password)) {
                 return response()->json([
                     'success' => true,
                     'message' => 'Inicio de sesión exitoso',
                     'user' => [
-                        'id_usuario' => $user->id_usuario,
-                        'nombre' => $user->nombre,
-                        'correo' => $user->correo,
-                        'id_rol' => $user->id_rol,
-                        'nombre_rol' => $user->nombre_rol
-                    ]
-                ]);
-            }
-
-            // 2. Si no se encontró en 'usuario', verificar contra la tabla 'users' (Laravel Seeder)
-            $laravelUser = DB::table('users')->where('email', $correo)->first();
-            if ($laravelUser && Hash::check($contraseña, $laravelUser->password)) {
-                return response()->json([
-                    'success' => true,
-                    'message' => 'Inicio de sesión exitoso',
-                    'user' => [
-                        'id_usuario' => $laravelUser->id,
-                        'nombre' => $laravelUser->name,
-                        'correo' => $laravelUser->email,
-                        'id_rol' => 1,
-                        'nombre_rol' => 'Admin'
+                        'id_usuario' => $user->id,
+                        'nombre' => $user->name,
+                        'correo' => $user->email,
+                        'id_rol' => $user->id_rol ?? 1,
+                        'nombre_rol' => $user->nombre_rol ?? 'Admin'
                     ]
                 ]);
             }
@@ -185,7 +161,8 @@ Route::prefix('api')->group(function () {
     // 2.4 DELETE /api/roles/{id} - Eliminar un rol (si no tiene usuarios asignados)
     Route::delete('/roles/{id}', function ($id) {
         try {
-            $tieneUsuarios = DB::table('usuario')->where('id_rol', $id)->exists();
+            $tieneUsuarios = DB::table('users')->where('id_rol', $id)->exists()
+                || DB::table('usuario')->where('id_rol', $id)->exists();
             if ($tieneUsuarios) {
                 return response()->json([
                     'success' => false,
@@ -271,34 +248,160 @@ Route::prefix('api')->group(function () {
         }
     });
 
-    // 5. GET /api/clientes - Directorio de clientes
+    // ========================================================================
+    // 5. CRUD DE CLIENTES (Tabla: 'cliente')
+    // ========================================================================
+
+    // 5.1 GET /api/clientes - Listar todos los clientes
     Route::get('/clientes', function () {
         try {
-            $clientes = DB::table('cliente')->select('id_cliente', 'identificacion', 'nombre', 'telefono_contacto')->get();
-            return response()->json(['success' => true, 'clientes' => $clientes]);
+            $clientes = DB::table('cliente')
+                ->select('id_cliente', 'identificacion', 'nombre', 'telefono_contacto')
+                ->orderBy('id_cliente', 'asc')
+                ->get();
+
+            return response()->json([
+                'success' => true,
+                'clientes' => $clientes
+            ]);
         } catch (\Throwable $e) {
-            return response()->json(['success' => false, 'message' => $e->getMessage()], 500);
+            return response()->json([
+                'success' => false,
+                'message' => 'Error al listar clientes: ' . $e->getMessage()
+            ], 500);
+        }
+    });
+
+    // 5.2 POST /api/clientes - Crear un nuevo cliente
+    Route::post('/clientes', function (Request $request) {
+        $identificacion = trim($request->input('identificacion', ''));
+        $nombre = trim($request->input('nombre', ''));
+        $telefono_contacto = trim($request->input('telefono_contacto', ''));
+
+        if (empty($identificacion) || empty($nombre) || empty($telefono_contacto)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Todos los campos (identificación, nombre y teléfono) son obligatorios.'
+            ], 400);
+        }
+
+        try {
+            $existe = DB::table('cliente')->where('identificacion', $identificacion)->exists();
+            if ($existe) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Ya existe un cliente registrado con esa identificación.'
+                ], 400);
+            }
+
+            $id_cliente = DB::table('cliente')->insertGetId([
+                'identificacion' => $identificacion,
+                'nombre' => $nombre,
+                'telefono_contacto' => $telefono_contacto,
+            ]);
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Cliente creado exitosamente.',
+                'id_cliente' => $id_cliente
+            ]);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Error al crear el cliente: ' . $e->getMessage()
+            ], 500);
+        }
+    });
+
+    // 5.3 PUT /api/clientes/{id} - Actualizar un cliente existente
+    Route::put('/clientes/{id}', function (Request $request, $id) {
+        $identificacion = trim($request->input('identificacion', ''));
+        $nombre = trim($request->input('nombre', ''));
+        $telefono_contacto = trim($request->input('telefono_contacto', ''));
+
+        if (empty($identificacion) || empty($nombre) || empty($telefono_contacto)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Todos los campos (identificación, nombre y teléfono) son obligatorios.'
+            ], 400);
+        }
+
+        try {
+            $duplicado = DB::table('cliente')
+                ->where('identificacion', $identificacion)
+                ->where('id_cliente', '!=', $id)
+                ->exists();
+
+            if ($duplicado) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Esa identificación ya pertenece a otro cliente.'
+                ], 400);
+            }
+
+            DB::table('cliente')
+                ->where('id_cliente', $id)
+                ->update([
+                    'identificacion' => $identificacion,
+                    'nombre' => $nombre,
+                    'telefono_contacto' => $telefono_contacto,
+                ]);
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Cliente actualizado exitosamente.'
+            ]);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Error al actualizar el cliente: ' . $e->getMessage()
+            ], 500);
+        }
+    });
+
+    // 5.4 DELETE /api/clientes/{id} - Eliminar un cliente
+    Route::delete('/clientes/{id}', function ($id) {
+        try {
+            $tieneGestiones = DB::table('gestion')->where('id_cliente', $id)->exists();
+            if ($tieneGestiones) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'No se puede eliminar este cliente porque tiene gestiones de llamadas registradas en el historial.'
+                ], 400);
+            }
+
+            DB::table('cliente')->where('id_cliente', $id)->delete();
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Cliente eliminado correctamente.'
+            ]);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'success' => false,
+                'message' => 'No se pudo eliminar el cliente: ' . $e->getMessage()
+            ], 500);
         }
     });
 
     // ========================================================================
-    // 6. CRUD DE USUARIOS (Tabla: 'usuario' relacionada con 'rol')
+    // 6. CRUD DE USUARIOS (Tabla: 'users' de Laravel relacionada con 'rol')
     // ========================================================================
 
     // 6.1 GET /api/usuarios - Listar todos los usuarios con su rol
     Route::get('/usuarios', function () {
         try {
-            $usuarios = DB::table('usuario')
-                ->leftJoin('rol', 'usuario.id_rol', '=', 'rol.id_rol')
+            $usuarios = DB::table('users')
+                ->leftJoin('rol', 'users.id_rol', '=', 'rol.id_rol')
                 ->select(
-                    'usuario.id_usuario',
-                    'usuario.nombre',
-                    'usuario.correo',
-                    'usuario.estado',
-                    'usuario.id_rol',
+                    'users.id as id_usuario',
+                    'users.name as nombre',
+                    'users.email as correo',
+                    'users.estado',
+                    'users.id_rol',
                     'rol.nombre_rol'
                 )
-                ->orderBy('usuario.id_usuario', 'asc')
+                ->orderBy('users.id', 'asc')
                 ->get();
 
             return response()->json([
@@ -313,7 +416,7 @@ Route::prefix('api')->group(function () {
         }
     });
 
-    // 6.2 POST /api/usuarios - Crear un nuevo usuario en la base de datos
+    // 6.2 POST /api/usuarios - Crear un nuevo usuario en la tabla 'users'
     Route::post('/usuarios', function (Request $request) {
         $nombre = trim($request->input('nombre', ''));
         $correo = trim($request->input('correo', ''));
@@ -330,7 +433,7 @@ Route::prefix('api')->group(function () {
 
         try {
             // Validar que el correo no esté registrado previamente
-            $correoExiste = DB::table('usuario')->where('correo', $correo)->exists();
+            $correoExiste = DB::table('users')->where('email', $correo)->exists();
             if ($correoExiste) {
                 return response()->json([
                     'success' => false,
@@ -338,12 +441,14 @@ Route::prefix('api')->group(function () {
                 ], 400);
             }
 
-            $id_usuario = DB::table('usuario')->insertGetId([
-                'nombre' => $nombre,
-                'correo' => $correo,
-                'contraseña' => $contraseña,
+            $id_usuario = DB::table('users')->insertGetId([
+                'name' => $nombre,
+                'email' => $correo,
+                'password' => Hash::make($contraseña),
                 'estado' => $estado,
-                'id_rol' => $id_rol
+                'id_rol' => $id_rol,
+                'created_at' => now(),
+                'updated_at' => now(),
             ]);
 
             return response()->json([
@@ -359,7 +464,7 @@ Route::prefix('api')->group(function () {
         }
     });
 
-    // 6.3 PUT /api/usuarios/{id} - Actualizar los datos de un usuario existente
+    // 6.3 PUT /api/usuarios/{id} - Actualizar los datos de un usuario en 'users'
     Route::put('/usuarios/{id}', function (Request $request, $id) {
         $nombre = trim($request->input('nombre', ''));
         $correo = trim($request->input('correo', ''));
@@ -376,9 +481,9 @@ Route::prefix('api')->group(function () {
 
         try {
             // Validar que el correo no pertenezca a otro usuario distinto
-            $correoDuplicado = DB::table('usuario')
-                ->where('correo', $correo)
-                ->where('id_usuario', '!=', $id)
+            $correoDuplicado = DB::table('users')
+                ->where('email', $correo)
+                ->where('id', '!=', $id)
                 ->exists();
 
             if ($correoDuplicado) {
@@ -389,19 +494,20 @@ Route::prefix('api')->group(function () {
             }
 
             $datosActualizar = [
-                'nombre' => $nombre,
-                'correo' => $correo,
+                'name' => $nombre,
+                'email' => $correo,
                 'estado' => $estado,
-                'id_rol' => $id_rol
+                'id_rol' => $id_rol,
+                'updated_at' => now(),
             ];
 
-            // Si el usuario escribió una nueva contraseña, también la actualizamos
+            // Si el usuario escribió una nueva contraseña, también la actualizamos con Hash
             if (!empty($contraseña)) {
-                $datosActualizar['contraseña'] = $contraseña;
+                $datosActualizar['password'] = Hash::make($contraseña);
             }
 
-            DB::table('usuario')
-                ->where('id_usuario', $id)
+            DB::table('users')
+                ->where('id', $id)
                 ->update($datosActualizar);
 
             return response()->json([
@@ -416,37 +522,20 @@ Route::prefix('api')->group(function () {
         }
     });
 
-    // 6.4 DELETE /api/usuarios/{id} - Eliminar un usuario de la base de datos
+    // 6.4 DELETE /api/usuarios/{id} - Eliminar un usuario de la tabla 'users'
     Route::delete('/usuarios/{id}', function ($id) {
         try {
-            // Eliminar primero sus sesiones registradas para evitar error de llave foránea
-            DB::table('sesion')->where('id_usuario', $id)->delete();
-
-            // Intentar eliminar el usuario
-            DB::table('usuario')->where('id_usuario', $id)->delete();
+            DB::table('users')->where('id', $id)->delete();
 
             return response()->json([
                 'success' => true,
                 'message' => 'Usuario eliminado correctamente.'
             ]);
         } catch (\Throwable $e) {
-            // Si el usuario tiene gestiones de llamadas históricas asociadas (llave foránea en 'gestion'),
-            // lo pasamos a estado 'Inactivo' para conservar el historial de llamadas sin perder integridad.
-            try {
-                DB::table('usuario')
-                    ->where('id_usuario', $id)
-                    ->update(['estado' => 'Inactivo']);
-
-                return response()->json([
-                    'success' => true,
-                    'message' => 'El usuario tiene llamadas registradas en el historial, por lo que fue cambiado a estado Inactivo.'
-                ]);
-            } catch (\Throwable $ex) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'No se pudo eliminar el usuario: ' . $e->getMessage()
-                ], 500);
-            }
+            return response()->json([
+                'success' => false,
+                'message' => 'No se pudo eliminar el usuario: ' . $e->getMessage()
+            ], 500);
         }
     });
 });
