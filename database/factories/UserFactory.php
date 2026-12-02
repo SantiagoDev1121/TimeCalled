@@ -2,6 +2,7 @@
 
 namespace Database\Factories;
 
+use App\Models\Rol;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Support\Facades\Hash;
@@ -29,7 +30,7 @@ class UserFactory extends Factory
             'email' => fake()->unique()->safeEmail(),
             'email_verified_at' => now(),
             'password' => static::$password ??= Hash::make('password'),
-            'id_rol' => fake()->numberBetween(1, 4),
+            'id_rol' => Rol::firstOrCreate(['nombre_rol' => 'Asesor'])->id_rol,
             'estado' => 'Activo',
             'remember_token' => Str::random(10),
         ];

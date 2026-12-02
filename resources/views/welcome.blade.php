@@ -190,6 +190,8 @@
   </div>
 
   <script src="{{ asset('js/script.js') }}"></script>
+  <script src="{{ asset('js/casos.js') }}"></script>
+  <script src="{{ asset('js/llamadas.js') }}"></script>
   <script>
     // Inicializar iconos de Lucide
     lucide.createIcons();
