@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Http\Controllers\ControladorRoles;
+use App\Http\Controllers\ControladorUsuarios;
 use App\Models\Caso;
 use App\Models\Llamada;
 use App\Models\Rol;
@@ -9,6 +11,7 @@ use App\Models\User;
 use Database\Seeders\SembradorVeinteLlamadasDemostracion;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -32,6 +35,22 @@ class PermisosPorRolTest extends TestCase
             $tabla->string('identificacion');
             $tabla->string('nombre');
             $tabla->string('telefono_contacto');
+        });
+        Schema::create('usuario', function (Blueprint $tabla) {
+            $tabla->id('id_usuario');
+            $tabla->string('nombre');
+            $tabla->foreignId('id_rol')->constrained('rol', 'id_rol');
+        });
+        Schema::create('gestion', function (Blueprint $tabla) {
+            $tabla->id('id_gestion');
+            $tabla->dateTime('fecha_inicio');
+            $tabla->dateTime('fecha_fin')->nullable();
+            $tabla->integer('tiempo_espera');
+            $tabla->string('motivo_consulta');
+            $tabla->string('resultado_gestion', 100);
+            $tabla->tinyInteger('es_primer_contacto');
+            $tabla->foreignId('id_usuario')->constrained('usuario', 'id_usuario');
+            $tabla->foreignId('id_cliente')->constrained('cliente', 'id_cliente');
         });
 
         Rol::create(['nombre_rol' => 'Admin']);
@@ -63,6 +82,27 @@ class PermisosPorRolTest extends TestCase
         $this->getJson('/api/clientes')->assertUnauthorized();
     }
 
+    public function test_limite_de_acceso_cuenta_cinco_intentos_fallidos_y_se_restablece(): void
+    {
+        $clave = Str::random(24);
+        $usuario = User::factory()->create(['password' => Hash::make($clave)]);
+        $credenciales = ['correo' => $usuario->email, 'contraseña' => Str::random(24)];
+
+        for ($intento = 0; $intento < 5; $intento++) {
+            $this->postJson('/api/login', $credenciales)->assertUnauthorized();
+        }
+
+        $credenciales['contraseña'] = $clave;
+        $this->postJson('/api/login', $credenciales)
+            ->assertTooManyRequests()
+            ->assertHeader('Retry-After')
+            ->assertJsonPath('success', false);
+
+        $this->travel(61)->seconds();
+        $this->postJson('/api/login', $credenciales)->assertOk();
+        $this->travelBack();
+    }
+
     public function test_supervisor_consulta_clientes_y_no_puede_registrar_llamadas(): void
     {
         $rol = Rol::create(['nombre_rol' => 'Supervisor']);
@@ -73,6 +113,32 @@ class PermisosPorRolTest extends TestCase
             ->assertJsonPath('user.modulos', ['Inicio', 'Perfil', 'Análisis', 'Clientes', 'Casos', 'Chat', 'Mis notas', 'Configuración']);
         $this->getJson('/api/roles')->assertForbidden();
         $this->postJson('/api/gestion')->assertForbidden();
+    }
+
+    public function test_la_gestion_nueva_usa_la_cuenta_de_laravel_y_protege_su_referencia(): void
+    {
+        $admin = User::factory()->create(['id_rol' => 1]);
+        $asesor = User::factory()->create();
+        $cliente = DB::table('cliente')->insertGetId([
+            'identificacion' => 'GEST-PRUEBA',
+            'nombre' => 'Cliente de prueba',
+            'telefono_contacto' => '5550100',
+        ]);
+
+        $idGestion = $this->actingAs($asesor)->postJson('/api/gestion', [
+            'id_cliente' => $cliente,
+            'id_usuario' => $admin->id,
+            'usuario_id' => $admin->id,
+        ])->assertOk()->json('id_gestion');
+
+        $this->assertDatabaseHas('gestion', [
+            'id_gestion' => $idGestion,
+            'id_usuario' => null,
+            'usuario_id' => $asesor->id,
+            'id_cliente' => $cliente,
+        ]);
+        $this->actingAs($admin)->deleteJson("/api/usuarios/{$asesor->id}")->assertConflict();
+        $this->assertDatabaseHas('users', ['id' => $asesor->id]);
     }
 
     public function test_admin_administra_roles_pero_no_puede_asignar_un_rol_fuera_de_la_matriz(): void
@@ -90,6 +156,73 @@ class PermisosPorRolTest extends TestCase
             'contraseña' => Str::random(24),
             'id_rol' => $rolFueraDeMatriz->id_rol,
         ])->assertUnprocessable();
+    }
+
+    public function test_valida_datos_y_distingue_registros_ausentes_de_ediciones_sin_cambios(): void
+    {
+        $admin = User::factory()->create(['id_rol' => 1]);
+        $this->actingAs($admin);
+        $cliente = ['identificacion' => 'PRUEBA-C', 'nombre' => 'Cliente de prueba', 'telefono_contacto' => '5550100'];
+        $idCliente = DB::table('cliente')->insertGetId($cliente);
+        $usuario = ['nombre' => $admin->name, 'correo' => $admin->email, 'estado' => 'Activo', 'id_rol' => 1];
+        $rol = ['nombre_rol' => 'Admin'];
+
+        $this->postJson('/api/clientes', ['nombre' => [], 'identificacion' => 'A', 'telefono_contacto' => str_repeat('1', 51)])
+            ->assertUnprocessable()->assertJsonValidationErrors(['nombre', 'telefono_contacto']);
+        $this->postJson('/api/usuarios', [
+            'nombre' => 'Nombre de prueba',
+            'correo' => 'correo-no-valido',
+            'contraseña' => str_repeat('á', 37),
+            'estado' => 'Pendiente',
+            'id_rol' => 1,
+        ])->assertUnprocessable()->assertJsonValidationErrors(['correo', 'contraseña', 'estado']);
+
+        foreach (['clientes' => $cliente, 'usuarios' => $usuario, 'roles' => $rol] as $recurso => $datos) {
+            $this->putJson("/api/$recurso/999", $datos)->assertNotFound();
+            $this->deleteJson("/api/$recurso/999")->assertNotFound();
+            $this->putJson("/api/$recurso/1texto", $datos)->assertNotFound();
+            $this->deleteJson("/api/$recurso/1texto")->assertNotFound();
+        }
+
+        $this->putJson("/api/clientes/$idCliente", $cliente)->assertOk();
+        $this->putJson("/api/usuarios/{$admin->id}", $usuario)->assertOk();
+        $this->putJson('/api/roles/1', $rol)->assertOk();
+        $this->assertSame($admin->password, $admin->fresh()->password);
+    }
+
+    public function test_reporta_errores_internos_sin_incluirlos_en_respuestas(): void
+    {
+        Exceptions::fake();
+        $error = new \RuntimeException('Detalle interno de prueba');
+        DB::shouldReceive('table')->with('users')->once()->andThrow($error);
+        DB::shouldReceive('table')->with('rol')->once()->andThrow($error);
+
+        $usuarios = (new ControladorUsuarios)->listar();
+        $roles = (new ControladorRoles)->listar();
+        $this->assertSame(500, $usuarios->getStatusCode());
+        $this->assertSame(500, $roles->getStatusCode());
+        $this->assertSame('No se pudieron listar los usuarios.', $usuarios->getData()->message);
+        $this->assertSame('No se pudieron obtener los roles.', $roles->getData()->message);
+        Exceptions::assertReportedCount(2);
+    }
+
+    public function test_el_ultimo_admin_activo_no_se_puede_desactivar_degradar_ni_eliminar(): void
+    {
+        $admin = User::factory()->create(['id_rol' => 1]);
+        $idAsesor = Rol::where('nombre_rol', 'Asesor')->value('id_rol');
+        $datos = ['nombre' => $admin->name, 'correo' => $admin->email, 'estado' => 'Activo', 'id_rol' => 1];
+        $this->actingAs($admin);
+
+        $this->putJson("/api/usuarios/{$admin->id}", array_replace($datos, ['estado' => 'Inactivo']))->assertConflict();
+        $this->putJson("/api/usuarios/{$admin->id}", array_replace($datos, ['id_rol' => $idAsesor]))->assertConflict();
+        $this->deleteJson("/api/usuarios/{$admin->id}")->assertConflict();
+        $this->putJson('/api/roles/1', ['nombre_rol' => 'Supervisor'])->assertConflict();
+
+        $otroAdmin = User::factory()->create(['id_rol' => 1]);
+        $this->actingAs($otroAdmin)
+            ->putJson("/api/usuarios/{$admin->id}", array_replace($datos, ['estado' => 'Inactivo']))->assertOk();
+        $this->assertSame('Inactivo', $admin->fresh()->estado);
+        $this->assertSame('Activo', $otroAdmin->fresh()->estado);
     }
 
     public function test_un_rol_fuera_de_la_matriz_no_habilita_la_sesion(): void
@@ -223,6 +356,33 @@ class PermisosPorRolTest extends TestCase
 
         $admin = User::factory()->create(['id_rol' => 1]);
         $this->actingAs($admin)->deleteJson("/api/casos/{$caso['id_caso']}")->assertConflict();
+    }
+
+    public function test_encolar_busca_clientes_en_varios_lotes_y_detecta_numeros_compartidos(): void
+    {
+        $clientes = [];
+        for ($posicion = 1; $posicion <= 500; $posicion++) {
+            $clientes[] = [
+                'identificacion' => "LOTE-$posicion",
+                'nombre' => "Cliente $posicion",
+                'telefono_contacto' => '5550100',
+            ];
+        }
+        foreach (array_chunk($clientes, 100) as $lote) {
+            DB::table('cliente')->insert($lote);
+        }
+
+        $idCliente = DB::table('cliente')->insertGetId([
+            'identificacion' => 'LOTE-501',
+            'nombre' => 'Cliente del segundo lote',
+            'telefono_contacto' => '300 000 0001',
+        ]);
+        $this->assertSame($idCliente, Llamada::encolar('3000000001')->cliente_id);
+
+        DB::table('cliente')->where('identificacion', 'LOTE-1')
+            ->update(['telefono_contacto' => '300-000-0001']);
+
+        $this->assertNull(Llamada::encolar('3000000001')->cliente_id);
     }
 
     public function test_sembrador_de_veinte_llamadas_no_repite_una_llamada_ya_atendida(): void

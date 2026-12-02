@@ -5,6 +5,10 @@ const estiloSecundarioLlamada = "rounded-lg border border-slate-300 px-3 py-2 te
 let inicioLlamadaMenu = null;
 let versionLlamadaMenu = 0;
 
+function formatearTiempoTranscurrido(inicio) {
+  return formatTimer(Math.max(0, Math.floor((Date.now() - inicio) / 1000)));
+}
+
 function pintarIndicadorLlamada() {
   const boton = document.querySelector("[data-menu-llamada]");
   if (!boton) return;
@@ -15,7 +19,7 @@ function pintarIndicadorLlamada() {
   boton.setAttribute("aria-label", activa ? "Llamada activa" : "Llamada");
   contador.hidden = !activa;
   contador.textContent = activa
-    ? formatTimer(Math.max(0, Math.floor((Date.now() - inicioLlamadaMenu) / 1000)))
+    ? formatearTiempoTranscurrido(inicioLlamadaMenu)
     : "";
 }
 
@@ -213,7 +217,7 @@ function mostrarLlamadaActiva(panel, llamada, resultados, alFinalizar) {
   const inicio = Date.parse(llamada.fecha_inicio);
   const actualizarReloj = () => {
     if (pausa.getAttribute("aria-pressed") === "true") return;
-    reloj.textContent = formatTimer(Math.max(0, Math.floor((Date.now() - inicio) / 1000)));
+    reloj.textContent = formatearTiempoTranscurrido(inicio);
   };
   actualizarReloj();
   const intervalo = setInterval(() => {

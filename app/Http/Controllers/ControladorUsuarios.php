@@ -32,33 +32,23 @@ class ControladorUsuarios extends Controller
                 'success' => true,
                 'usuarios' => $usuarios
             ]);
-        } catch (\Throwable $e) {
+        } catch (\Throwable $error) {
+            report($error);
+
             return response()->json([
                 'success' => false,
-                'message' => 'Error al listar usuarios: ' . $e->getMessage()
+                'message' => 'No se pudieron listar los usuarios.',
             ], 500);
         }
     }
 
-    public function crear(Request $request)
+    public function crear(Request $solicitud)
     {
-        $nombre = trim($request->input('nombre', ''));
-        $correo = trim($request->input('correo', ''));
-        $contraseña = trim($request->input('contraseña', $request->input('contrasena', '')));
-        $estado = trim($request->input('estado', 'Activo'));
-
-        if (empty($nombre) || empty($correo) || empty($contraseña)) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Todos los campos (nombre, correo y contraseña) son obligatorios.'
-            ], 400);
-        }
-
-        $id_rol = $this->validarRol($request);
+        $datos = $this->validarUsuario($solicitud, creando: true);
 
         try {
             // Validar que el correo no esté registrado previamente
-            $correoExiste = DB::table('users')->where('email', $correo)->exists();
+            $correoExiste = DB::table('users')->where('email', $datos['correo'])->exists();
             if ($correoExiste) {
                 return response()->json([
                     'success' => false,
@@ -67,11 +57,11 @@ class ControladorUsuarios extends Controller
             }
 
             $id_usuario = DB::table('users')->insertGetId([
-                'name' => $nombre,
-                'email' => $correo,
-                'password' => Hash::make($contraseña),
-                'estado' => $estado,
-                'id_rol' => $id_rol,
+                'name' => $datos['nombre'],
+                'email' => $datos['correo'],
+                'password' => Hash::make($datos['contraseña']),
+                'estado' => $datos['estado'],
+                'id_rol' => $datos['id_rol'],
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);
@@ -81,69 +71,62 @@ class ControladorUsuarios extends Controller
                 'message' => 'Usuario creado exitosamente.',
                 'id_usuario' => $id_usuario
             ]);
-        } catch (\Throwable $e) {
+        } catch (\Throwable $error) {
+            report($error);
+
             return response()->json([
                 'success' => false,
-                'message' => 'Error al crear el usuario: ' . $e->getMessage()
+                'message' => 'No se pudo crear el usuario.',
             ], 500);
         }
     }
 
-    public function actualizar(Request $request, $id)
+    public function actualizar(Request $solicitud, $id)
     {
-        $nombre = trim($request->input('nombre', ''));
-        $correo = trim($request->input('correo', ''));
-        $contraseña = trim($request->input('contraseña', $request->input('contrasena', '')));
-        $estado = trim($request->input('estado', 'Activo'));
-
-        if (empty($nombre) || empty($correo)) {
-            return response()->json([
-                'success' => false,
-                'message' => 'El nombre y el correo electrónico son obligatorios.'
-            ], 400);
-        }
-
-        $id_rol = $this->validarRol($request);
+        $datos = $this->validarUsuario($solicitud, creando: false);
 
         try {
-            // Validar que el correo no pertenezca a otro usuario distinto
-            $correoDuplicado = DB::table('users')
-                ->where('email', $correo)
-                ->where('id', '!=', $id)
-                ->exists();
+            return DB::transaction(function () use ($id, $datos) {
+                $idRolAdmin = $this->bloquearRolAdmin();
+                $consulta = DB::table('users')->where('id', $id);
+                $usuario = $consulta->first();
+                if (!$usuario) {
+                    return $this->usuarioNoEncontrado();
+                }
+                if (((int) $datos['id_rol'] !== $idRolAdmin || $datos['estado'] !== 'Activo')
+                    && $this->esUltimoAdminActivo($usuario, $idRolAdmin)) {
+                    return $this->ultimoAdminActivo();
+                }
 
-            if ($correoDuplicado) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Ese correo electrónico ya pertenece a otro usuario.'
-                ], 400);
-            }
+                $correoDuplicado = DB::table('users')->where('email', $datos['correo'])
+                    ->where('id', '!=', $id)->exists();
+                if ($correoDuplicado) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'Ese correo electrónico ya pertenece a otro usuario.',
+                    ], 400);
+                }
 
-            $datosActualizar = [
-                'name' => $nombre,
-                'email' => $correo,
-                'estado' => $estado,
-                'id_rol' => $id_rol,
-                'updated_at' => now(),
-            ];
+                $cambios = [
+                    'name' => $datos['nombre'],
+                    'email' => $datos['correo'],
+                    'estado' => $datos['estado'],
+                    'id_rol' => $datos['id_rol'],
+                    'updated_at' => now(),
+                ];
+                if ($datos['contraseña'] !== null && $datos['contraseña'] !== '') {
+                    $cambios['password'] = Hash::make($datos['contraseña']);
+                }
+                $consulta->update($cambios);
 
-            // Si el usuario escribió una nueva contraseña, también la actualizamos con Hash
-            if (!empty($contraseña)) {
-                $datosActualizar['password'] = Hash::make($contraseña);
-            }
+                return response()->json(['success' => true, 'message' => 'Usuario actualizado exitosamente.']);
+            });
+        } catch (\Throwable $error) {
+            report($error);
 
-            DB::table('users')
-                ->where('id', $id)
-                ->update($datosActualizar);
-
-            return response()->json([
-                'success' => true,
-                'message' => 'Usuario actualizado exitosamente.'
-            ]);
-        } catch (\Throwable $e) {
             return response()->json([
                 'success' => false,
-                'message' => 'Error al actualizar el usuario: ' . $e->getMessage()
+                'message' => 'No se pudo actualizar el usuario.',
             ], 500);
         }
     }
@@ -151,45 +134,105 @@ class ControladorUsuarios extends Controller
     public function eliminar($id)
     {
         try {
-            if (Nota::where('usuario_id', $id)->exists()) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'El usuario tiene notas asociadas. Puedes marcarlo como inactivo.',
-                ], 409);
-            }
+            return DB::transaction(function () use ($id) {
+                $idRolAdmin = $this->bloquearRolAdmin();
+                $consulta = DB::table('users')->where('id', $id);
+                $usuario = $consulta->first();
+                if (!$usuario) {
+                    return $this->usuarioNoEncontrado();
+                }
+                if ($this->esUltimoAdminActivo($usuario, $idRolAdmin)) {
+                    return $this->ultimoAdminActivo();
+                }
+                if (Nota::where('usuario_id', $id)->exists()) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'El usuario tiene notas asociadas. Puedes marcarlo como inactivo.',
+                    ], 409);
+                }
+                if (Caso::where('usuario_id', $id)->exists() || Llamada::where('usuario_id', $id)->exists()) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'El usuario tiene casos o llamadas asociados. Puedes marcarlo como inactivo.',
+                    ], 409);
+                }
+                if (DB::table('gestion')->where('usuario_id', $id)->exists()) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'El usuario tiene gestiones asociadas. Puedes marcarlo como inactivo.',
+                    ], 409);
+                }
 
-            if (Caso::where('usuario_id', $id)->exists() || Llamada::where('usuario_id', $id)->exists()) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'El usuario tiene casos o llamadas asociados. Puedes marcarlo como inactivo.',
-                ], 409);
-            }
+                $consulta->delete();
 
-            DB::table('users')->where('id', $id)->delete();
+                return response()->json(['success' => true, 'message' => 'Usuario eliminado correctamente.']);
+            });
+        } catch (\Throwable $error) {
+            report($error);
 
-            return response()->json([
-                'success' => true,
-                'message' => 'Usuario eliminado correctamente.'
-            ]);
-        } catch (\Throwable $e) {
             return response()->json([
                 'success' => false,
-                'message' => 'No se pudo eliminar el usuario: ' . $e->getMessage()
+                'message' => 'No se pudo eliminar el usuario.',
             ], 500);
         }
     }
 
-    private function validarRol(Request $solicitud): int
+    private function validarUsuario(Request $solicitud, bool $creando): array
     {
+        $contraseña = $solicitud->input('contraseña', $solicitud->input('contrasena'));
+        if (is_string($contraseña)) {
+            $contraseña = trim($contraseña);
+        }
+        $solicitud->merge(['contraseña' => $contraseña]);
+        $solicitud->mergeIfMissing(['estado' => 'Activo']);
+
         $roles = array_keys(config('permisos.roles'));
-        $datos = $solicitud->validate([
+        return $solicitud->validate([
+            'nombre' => ['required', 'string', 'max:255'],
+            'correo' => ['required', 'string', 'email', 'max:255'],
+            'contraseña' => [$creando ? 'required' : 'nullable', 'string', function ($atributo, $valor, $fallar) {
+                if (is_string($valor) && (strlen($valor) > 72 || str_contains($valor, "\0"))) {
+                    $fallar('Usa una contraseña de hasta 72 bytes sin caracteres nulos.');
+                }
+            }],
+            'estado' => ['required', Rule::in(['Activo', 'Inactivo'])],
             'id_rol' => ['required', 'integer', Rule::exists('rol', 'id_rol')->whereIn('nombre_rol', $roles)],
         ], [
+            'required' => 'El campo :attribute es obligatorio.',
+            'string' => 'El campo :attribute debe ser texto.',
+            'email' => 'Escribe un correo electrónico válido.',
+            'max' => 'El campo :attribute admite hasta :max caracteres.',
+            'estado.in' => 'Selecciona Activo o Inactivo.',
             'id_rol.required' => 'Selecciona un rol para el usuario.',
             'id_rol.integer' => 'El identificador del rol debe ser un número entero.',
             'id_rol.exists' => 'Selecciona un rol permitido.',
         ]);
 
-        return (int) $datos['id_rol'];
+    }
+
+    private function bloquearRolAdmin(): int
+    {
+        // El bloqueo común evita que dos cambios simultáneos dejen la aplicación sin Admin.
+        return (int) DB::table('rol')->where('nombre_rol', 'Admin')->lockForUpdate()->value('id_rol');
+    }
+
+    private function esUltimoAdminActivo(object $usuario, int $idRolAdmin): bool
+    {
+        return (int) $usuario->id_rol === $idRolAdmin && $usuario->estado === 'Activo'
+            && !DB::table('users')->where('id_rol', $idRolAdmin)->where('estado', 'Activo')
+                ->where('id', '!=', $usuario->id)->exists();
+    }
+
+    private function usuarioNoEncontrado()
+    {
+        return response()->json(['success' => false, 'message' => 'No se encontró el usuario.'], 404);
+    }
+
+    private function ultimoAdminActivo()
+    {
+        return response()->json([
+            'success' => false,
+            'message' => 'Debe quedar al menos un administrador activo.',
+        ], 409);
     }
 }

@@ -17,7 +17,7 @@ class ControladorGestiones extends Controller
                 'motivo_consulta' => $solicitud->input('motivo_consulta', 'Consulta General'),
                 'resultado_gestion' => $solicitud->input('resultado_gestion', 'Resuelto'),
                 'es_primer_contacto' => 1,
-                'id_usuario' => $solicitud->user()->id,
+                'usuario_id' => $solicitud->user()->id,
                 'id_cliente' => $solicitud->input('id_cliente', 1)
             ]);
 

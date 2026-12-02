@@ -41,7 +41,7 @@
           Monitorea métricas en tiempo real, gestiona casos, analiza el rendimiento de tus asesores y toma decisiones basadas en datos.
         </p>
 
-        <!-- Stats Grid -->
+        <p class="mb-2 text-sm text-slate-300">Métricas de ejemplo</p>
         <div class="grid grid-cols-3 gap-4 max-w-md">
           <div class="p-4 rounded-xl bg-white/5 border border-white/10 backdrop-blur-sm">
             <div class="text-white text-xl font-bold">1,247</div>
@@ -89,9 +89,8 @@
             </div>
           </div>
 
-          <div class="flex justify-end mb-6">
-            <a href="#" class="text-xs text-blue-600 font-medium hover:underline">¿Olvidaste tu contraseña?</a>
-          </div>
+          <p class="mb-6 text-xs text-slate-500">Si olvidaste tu contraseña, solicita el cambio al administrador.</p>
+          <p id="aviso-limite-acceso" class="text-sm text-rose-700 empty:hidden" role="alert"></p>
 
           <button type="submit" id="login-submit-btn" class="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm rounded-lg flex items-center justify-center gap-2 transition-all shadow-lg shadow-blue-500/20">
             <span>Ingresar</span>
@@ -198,7 +197,7 @@
   <script src="{{ asset('js/notas.js') }}"></script>
   <script>
     // Inicializar iconos de Lucide
-    lucide.createIcons();
+    window.lucide?.createIcons();
   </script>
 </body>
 </html>

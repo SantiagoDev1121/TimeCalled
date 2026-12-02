@@ -18,6 +18,7 @@ class ControladorPanel extends Controller
                 ->value('tmo') ?? 0;
 
             $recientes = DB::table('gestion')
+                ->leftJoin('users', 'gestion.usuario_id', '=', 'users.id')
                 ->leftJoin('usuario', 'gestion.id_usuario', '=', 'usuario.id_usuario')
                 ->leftJoin('cliente', 'gestion.id_cliente', '=', 'cliente.id_cliente')
                 ->select(
@@ -28,11 +29,16 @@ class ControladorPanel extends Controller
                     'gestion.motivo_consulta',
                     'gestion.resultado_gestion',
                     'usuario.nombre as nombre_asesor',
+                    'users.name as nombre_asesor_actual',
                     'cliente.nombre as nombre_cliente'
                 )
                 ->orderByDesc('gestion.id_gestion')
                 ->limit(10)
-                ->get();
+                ->get()
+                ->each(function ($gestion) {
+                    $gestion->nombre_asesor = $gestion->nombre_asesor_actual ?? $gestion->nombre_asesor;
+                    unset($gestion->nombre_asesor_actual);
+                });
 
             return response()->json([
                 'success' => true,

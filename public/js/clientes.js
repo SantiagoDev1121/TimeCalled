@@ -39,9 +39,9 @@ async function abrirModuloClientes(contenedor) {
         <button type="button" class="boton-registro" data-cerrar aria-label="Cerrar">×</button>
       </header>
       <form class="mt-4 grid gap-3">
-        <label>Identificación<input name="identificacion" type="text" required autofocus placeholder="Ej. 1098765432" class="${estiloCampoCaso}"></label>
-        <label>Nombre completo<input name="nombre" type="text" required placeholder="Ej. Roberto Peña" class="${estiloCampoCaso}"></label>
-        <label>Teléfono de contacto<input name="telefono_contacto" type="tel" required placeholder="Ej. +57 300 123 4567" class="${estiloCampoCaso}"></label>
+        <label>Identificación<input name="identificacion" type="text" required maxlength="80" autofocus placeholder="Ej. 1098765432" class="${estiloCampoCaso}"></label>
+        <label>Nombre completo<input name="nombre" type="text" required maxlength="255" placeholder="Ej. Roberto Peña" class="${estiloCampoCaso}"></label>
+        <label>Teléfono de contacto<input name="telefono_contacto" type="tel" required maxlength="50" placeholder="Ej. +57 300 123 4567" class="${estiloCampoCaso}"></label>
         <p class="clientes-aviso text-rose-700" role="status"></p>
         <div class="flex flex-wrap justify-end gap-2">
           <button type="button" class="boton-registro" data-cancelar>Cancelar</button>
@@ -142,7 +142,7 @@ async function abrirModuloClientes(contenedor) {
     try {
       const resultado = await consultarApi(`clientes/${cliente.id_cliente}`, "DELETE");
       mensaje.textContent = resultado.message;
-      if (ficha.dataset.cliente === String(cliente.id_cliente)) {
+      if (panel.isConnected && ficha.dataset.cliente === String(cliente.id_cliente)) {
         delete ficha.dataset.cliente;
         ficha.innerHTML = contenidoInicialFicha;
         actualizarRutaDetalle("Clientes", null);

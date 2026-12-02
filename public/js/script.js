@@ -108,7 +108,7 @@ function togglePasswordVisibility() {
     input.type = "password";
     icon.setAttribute("data-lucide", "eye");
   }
-  lucide.createIcons();
+  window.lucide?.createIcons();
 }
 
 // ============================================================================
@@ -118,6 +118,8 @@ async function handleLoginSubmit() {
   const correo = document.getElementById("login-email").value;
   const contraseña = document.getElementById("login-password").value;
   const boton = document.getElementById("login-submit-btn");
+  const avisoLimite = document.getElementById("aviso-limite-acceso");
+  avisoLimite.textContent = "";
 
   try {
     boton.disabled = true;
@@ -128,6 +130,11 @@ async function handleLoginSubmit() {
       body: JSON.stringify({ correo, contraseña })
     });
     const datos = await respuesta.json();
+
+    if (respuesta.status === 429) {
+      avisoLimite.textContent = datos.message;
+      return;
+    }
 
     if (!respuesta.ok || !datos.success) {
       alert(datos.message || "No se pudo iniciar sesión.");
@@ -227,7 +234,7 @@ function renderSidebarNav() {
     </button>
   `).join("");
 
-  lucide.createIcons();
+  window.lucide?.createIcons();
   pintarIndicadorLlamada();
 }
 
@@ -319,7 +326,7 @@ async function switchModule(mod, id = null, actualizarRuta = true) {
     container.innerHTML = renderGenericModule(mod);
   }
 
-  lucide.createIcons();
+  window.lucide?.createIcons();
 }
 
 // Cargar las métricas disponibles para Inicio.

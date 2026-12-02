@@ -21,10 +21,12 @@ class ControladorRoles extends Controller
                 'roles' => $roles,
                 'roles_permitidos' => array_keys(config('permisos.roles')),
             ]);
-        } catch (\Throwable $e) {
+        } catch (\Throwable $error) {
+            report($error);
+
             return response()->json([
                 'success' => false,
-                'message' => 'Error al obtener los roles: ' . $e->getMessage()
+                'message' => 'No se pudieron obtener los roles.',
             ], 500);
         }
     }
@@ -59,10 +61,12 @@ class ControladorRoles extends Controller
                 'message' => 'Rol creado exitosamente.',
                 'id_rol' => $id_rol
             ]);
-        } catch (\Throwable $e) {
+        } catch (\Throwable $error) {
+            report($error);
+
             return response()->json([
                 'success' => false,
-                'message' => 'Error al crear el rol: ' . $e->getMessage()
+                'message' => 'No se pudo crear el rol.',
             ], 500);
         }
     }
@@ -79,22 +83,33 @@ class ControladorRoles extends Controller
         }
 
         try {
-            if (DB::table('rol')->where('nombre_rol', $nombre_rol)->where('id_rol', '!=', $id)->exists()) {
-                return response()->json(['success' => false, 'message' => 'Ya existe un rol con ese nombre.'], 400);
-            }
+            return DB::transaction(function () use ($id, $nombre_rol) {
+                $consulta = DB::table('rol')->where('id_rol', $id);
+                $rol = $consulta->lockForUpdate()->first();
+                if (!$rol) {
+                    return $this->rolNoEncontrado();
+                }
+                if ($rol->nombre_rol === 'Admin' && $nombre_rol !== 'Admin'
+                    && DB::table('users')->where('id_rol', $id)->where('estado', 'Activo')->exists()) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'No se puede cambiar el nombre del rol Admin mientras tenga administradores activos.',
+                    ], 409);
+                }
+                if (DB::table('rol')->where('nombre_rol', $nombre_rol)->where('id_rol', '!=', $id)->exists()) {
+                    return response()->json(['success' => false, 'message' => 'Ya existe un rol con ese nombre.'], 400);
+                }
 
-            DB::table('rol')
-                ->where('id_rol', $id)
-                ->update(['nombre_rol' => $nombre_rol]);
+                $consulta->update(['nombre_rol' => $nombre_rol]);
 
-            return response()->json([
-                'success' => true,
-                'message' => 'Rol actualizado correctamente.'
-            ]);
-        } catch (\Throwable $e) {
+                return response()->json(['success' => true, 'message' => 'Rol actualizado correctamente.']);
+            });
+        } catch (\Throwable $error) {
+            report($error);
+
             return response()->json([
                 'success' => false,
-                'message' => 'Error al actualizar el rol: ' . $e->getMessage()
+                'message' => 'No se pudo actualizar el rol.',
             ], 500);
         }
     }
@@ -102,6 +117,11 @@ class ControladorRoles extends Controller
     public function eliminar($id)
     {
         try {
+            $rol = DB::table('rol')->where('id_rol', $id);
+            if (!$rol->exists()) {
+                return $this->rolNoEncontrado();
+            }
+
             $tieneUsuarios = DB::table('users')->where('id_rol', $id)->exists()
                 || DB::table('usuario')->where('id_rol', $id)->exists();
             if ($tieneUsuarios) {
@@ -111,16 +131,20 @@ class ControladorRoles extends Controller
                 ], 400);
             }
 
-            DB::table('rol')->where('id_rol', $id)->delete();
+            if ($rol->delete() === 0) {
+                return $this->rolNoEncontrado();
+            }
 
             return response()->json([
                 'success' => true,
                 'message' => 'Rol eliminado correctamente.'
             ]);
-        } catch (\Throwable $e) {
+        } catch (\Throwable $error) {
+            report($error);
+
             return response()->json([
                 'success' => false,
-                'message' => 'Error al eliminar el rol: ' . $e->getMessage()
+                'message' => 'No se pudo eliminar el rol.',
             ], 500);
         }
     }
@@ -135,5 +159,10 @@ class ControladorRoles extends Controller
         ]);
 
         return $datos['nombre_rol'] ?? '';
+    }
+
+    private function rolNoEncontrado()
+    {
+        return response()->json(['success' => false, 'message' => 'No se encontró el rol.'], 404);
     }
 }

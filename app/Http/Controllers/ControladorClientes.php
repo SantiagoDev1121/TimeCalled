@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Exportaciones\ExportadorListados;
 use App\Models\Caso;
 use App\Models\Cliente;
 use App\Models\Llamada;
@@ -21,7 +22,7 @@ class ControladorClientes extends Controller
             ->find($id);
 
         if (!$cliente) {
-            return response()->json(['success' => false, 'message' => 'No se encontró el cliente.'], 404);
+            return $this->clienteNoEncontrado();
         }
 
         return response()->json(['success' => true, 'cliente' => $cliente]);
@@ -52,13 +53,13 @@ class ControladorClientes extends Controller
         }
     }
 
-    public function exportar(Request $solicitud)
+    public function exportar(Request $solicitud, ExportadorListados $exportador)
     {
         $filas = $this->consultaDirectorio()->lazy()->map(fn (Cliente $cliente) => [
             $cliente->id_cliente, $cliente->identificacion, $cliente->nombre, $cliente->telefono_contacto,
         ]);
 
-        return $this->exportarListado($solicitud, 'Clientes', ['ID', 'Documento', 'Nombre', 'Teléfono'], $filas);
+        return $exportador->exportarListado($solicitud, 'Clientes', ['ID', 'Documento', 'Nombre', 'Teléfono'], $filas);
     }
 
     private function consultaDirectorio(): Builder
@@ -68,19 +69,10 @@ class ControladorClientes extends Controller
 
     public function crear(Request $solicitud)
     {
-        $identificacion = trim($solicitud->input('identificacion', ''));
-        $nombre = trim($solicitud->input('nombre', ''));
-        $telefono_contacto = trim($solicitud->input('telefono_contacto', ''));
-
-        if (empty($identificacion) || empty($nombre) || empty($telefono_contacto)) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Todos los campos (identificación, nombre y teléfono) son obligatorios.'
-            ], 400);
-        }
+        $datos = $this->validarCliente($solicitud);
 
         try {
-            $existe = DB::table('cliente')->where('identificacion', $identificacion)->exists();
+            $existe = DB::table('cliente')->where('identificacion', $datos['identificacion'])->exists();
             if ($existe) {
                 return response()->json([
                     'success' => false,
@@ -88,11 +80,7 @@ class ControladorClientes extends Controller
                 ], 400);
             }
 
-            $id_cliente = DB::table('cliente')->insertGetId([
-                'identificacion' => $identificacion,
-                'nombre' => $nombre,
-                'telefono_contacto' => $telefono_contacto,
-            ]);
+            $id_cliente = DB::table('cliente')->insertGetId($datos);
 
             return response()->json([
                 'success' => true,
@@ -111,20 +99,16 @@ class ControladorClientes extends Controller
 
     public function actualizar(Request $solicitud, $id)
     {
-        $identificacion = trim($solicitud->input('identificacion', ''));
-        $nombre = trim($solicitud->input('nombre', ''));
-        $telefono_contacto = trim($solicitud->input('telefono_contacto', ''));
-
-        if (empty($identificacion) || empty($nombre) || empty($telefono_contacto)) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Todos los campos (identificación, nombre y teléfono) son obligatorios.'
-            ], 400);
-        }
+        $datos = $this->validarCliente($solicitud);
 
         try {
+            $cliente = DB::table('cliente')->where('id_cliente', $id);
+            if (!$cliente->exists()) {
+                return $this->clienteNoEncontrado();
+            }
+
             $duplicado = DB::table('cliente')
-                ->where('identificacion', $identificacion)
+                ->where('identificacion', $datos['identificacion'])
                 ->where('id_cliente', '!=', $id)
                 ->exists();
 
@@ -135,13 +119,9 @@ class ControladorClientes extends Controller
                 ], 400);
             }
 
-            DB::table('cliente')
-                ->where('id_cliente', $id)
-                ->update([
-                    'identificacion' => $identificacion,
-                    'nombre' => $nombre,
-                    'telefono_contacto' => $telefono_contacto,
-                ]);
+            if ($cliente->update($datos) === 0 && !$cliente->exists()) {
+                return $this->clienteNoEncontrado();
+            }
 
             return response()->json([
                 'success' => true,
@@ -160,6 +140,11 @@ class ControladorClientes extends Controller
     public function eliminar($id)
     {
         try {
+            $cliente = DB::table('cliente')->where('id_cliente', $id);
+            if (!$cliente->exists()) {
+                return $this->clienteNoEncontrado();
+            }
+
             $tieneGestiones = DB::table('gestion')->where('id_cliente', $id)->exists();
             if ($tieneGestiones) {
                 return response()->json([
@@ -182,7 +167,9 @@ class ControladorClientes extends Controller
                 ], 409);
             }
 
-            DB::table('cliente')->where('id_cliente', $id)->delete();
+            if ($cliente->delete() === 0) {
+                return $this->clienteNoEncontrado();
+            }
 
             return response()->json([
                 'success' => true,
@@ -196,5 +183,26 @@ class ControladorClientes extends Controller
                 'message' => 'No se pudo eliminar el cliente.'
             ], 500);
         }
+    }
+
+    private function validarCliente(Request $solicitud): array
+    {
+        return $solicitud->validate([
+            'identificacion' => ['required', 'string', 'max:80'],
+            'nombre' => ['required', 'string', 'max:255'],
+            'telefono_contacto' => ['required', 'string', 'max:50'],
+        ], [
+            'required' => 'El campo :attribute es obligatorio.',
+            'string' => 'El campo :attribute debe ser texto.',
+            'max' => 'El campo :attribute admite hasta :max caracteres.',
+        ], [
+            'identificacion' => 'identificación',
+            'telefono_contacto' => 'teléfono de contacto',
+        ]);
+    }
+
+    private function clienteNoEncontrado()
+    {
+        return response()->json(['success' => false, 'message' => 'No se encontró el cliente.'], 404);
     }
 }

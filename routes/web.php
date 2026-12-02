@@ -17,20 +17,20 @@ Route::view('/casos/{id}', 'welcome')->whereNumber('id');
 Route::view('/clientes/{id}', 'welcome')->whereNumber('id');
 
 Route::prefix('api')->group(function () {
-    Route::post('/login', [ControladorAcceso::class, 'iniciarSesion']);
+    Route::post('/login', [ControladorAcceso::class, 'iniciarSesion'])->middleware('throttle:inicio-sesion');
     Route::get('/sesion', [ControladorAcceso::class, 'consultarSesion'])->middleware('rol');
     Route::post('/sesion/cerrar', [ControladorAcceso::class, 'cerrarSesion']);
 
     Route::middleware('rol:Admin')->group(function () {
         Route::get('/roles', [ControladorRoles::class, 'listar']);
         Route::post('/roles', [ControladorRoles::class, 'crear']);
-        Route::put('/roles/{id}', [ControladorRoles::class, 'actualizar']);
-        Route::delete('/roles/{id}', [ControladorRoles::class, 'eliminar']);
+        Route::put('/roles/{id}', [ControladorRoles::class, 'actualizar'])->whereNumber('id');
+        Route::delete('/roles/{id}', [ControladorRoles::class, 'eliminar'])->whereNumber('id');
 
         Route::get('/usuarios', [ControladorUsuarios::class, 'listar']);
         Route::post('/usuarios', [ControladorUsuarios::class, 'crear']);
-        Route::put('/usuarios/{id}', [ControladorUsuarios::class, 'actualizar']);
-        Route::delete('/usuarios/{id}', [ControladorUsuarios::class, 'eliminar']);
+        Route::put('/usuarios/{id}', [ControladorUsuarios::class, 'actualizar'])->whereNumber('id');
+        Route::delete('/usuarios/{id}', [ControladorUsuarios::class, 'eliminar'])->whereNumber('id');
         Route::delete('/casos/{caso}', [ControladorCasos::class, 'eliminar'])->whereNumber('caso');
     });
 
@@ -58,9 +58,9 @@ Route::prefix('api')->group(function () {
         Route::get('/clientes/exportar', [ControladorClientes::class, 'exportar']);
         Route::get('/clientes/{id}', [ControladorClientes::class, 'mostrar'])->whereNumber('id');
         Route::post('/clientes', [ControladorClientes::class, 'crear']);
-        Route::put('/clientes/{id}', [ControladorClientes::class, 'actualizar'])
+        Route::put('/clientes/{id}', [ControladorClientes::class, 'actualizar'])->whereNumber('id')
             ->middleware('rol:'.implode(',', config('permisos.clientes.editar')));
-        Route::delete('/clientes/{id}', [ControladorClientes::class, 'eliminar'])
+        Route::delete('/clientes/{id}', [ControladorClientes::class, 'eliminar'])->whereNumber('id')
             ->middleware('rol:'.implode(',', config('permisos.clientes.eliminar')));
         Route::get('/casos', [ControladorCasos::class, 'listar']);
         Route::get('/casos/exportar', [ControladorCasos::class, 'exportar']);

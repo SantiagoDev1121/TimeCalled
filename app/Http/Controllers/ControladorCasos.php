@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Exportaciones\ExportadorListados;
 use App\Models\Caso;
 use App\Models\Llamada;
 use App\Models\Nota;
@@ -36,7 +37,7 @@ class ControladorCasos extends Controller
         return response()->json(['success' => true, 'casos' => $casos]);
     }
 
-    public function exportar(Request $solicitud)
+    public function exportar(Request $solicitud, ExportadorListados $exportador)
     {
         $opciones = config('casos');
         $encabezados = ['Número de caso', 'Cliente', 'Categoría', 'Prioridad', 'Estado', 'Asesor', 'Fecha de apertura', 'Fecha de cierre'];
@@ -52,7 +53,7 @@ class ControladorCasos extends Controller
                 $caso->fecha_cierre?->timezone('America/Bogota')->format('d/m/Y H:i'),
             ]);
 
-        return $this->exportarListado($solicitud, 'Casos', $encabezados, $filas);
+        return $exportador->exportarListado($solicitud, 'Casos', $encabezados, $filas);
     }
 
     private function consultaListado(Request $solicitud): Builder

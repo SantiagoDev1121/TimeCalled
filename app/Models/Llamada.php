@@ -51,8 +51,13 @@ class Llamada extends Model
         $numero = self::normalizarTelefono($telefono);
         $clientesConHistorial = self::where('telefono', $numero)
             ->whereNotNull('cliente_id')->distinct()->pluck('cliente_id');
-        $clientesConEseTelefono = Cliente::pluck('telefono_contacto', 'id_cliente')
-            ->filter(fn ($contacto) => self::normalizarTelefono($contacto ?? '') === $numero)->keys();
+        // Basta encontrar dos coincidencias en el directorio para descartar una asignación única.
+        $clientesConEseTelefono = Cliente::select('id_cliente', 'telefono_contacto')
+            ->lazyById(500, 'id_cliente')
+            ->filter(fn (Cliente $cliente) => self::normalizarTelefono($cliente->telefono_contacto ?? '') === $numero)
+            ->take(2)
+            ->pluck('id_cliente')
+            ->all();
         $clientes = $clientesConHistorial->merge($clientesConEseTelefono)->unique();
 
         return self::create([

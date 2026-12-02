@@ -53,11 +53,11 @@ async function abrirModuloUsuarios(contenedor) {
         <button type="button" class="boton-registro" data-cerrar aria-label="Cerrar">×</button>
       </header>
       <form class="mt-4 grid gap-3">
-        <label>Nombre completo<input type="text" name="nombre" required autofocus autocomplete="name"
+        <label>Nombre completo<input type="text" name="nombre" required maxlength="255" autofocus autocomplete="name"
           placeholder="Ej. Laura Gómez" class="${estiloCampoCaso}"></label>
-        <label>Correo electrónico<input type="email" name="correo" required autocomplete="email"
+        <label>Correo electrónico<input type="email" name="correo" required maxlength="255" autocomplete="email"
           placeholder="Ej. laura@timecalled.com" class="${estiloCampoCaso}"></label>
-        <label>Contraseña<input type="password" name="contraseña" required autocomplete="new-password"
+        <label>Contraseña<input type="password" name="contraseña" required maxlength="72" autocomplete="new-password"
           class="${estiloCampoCaso}" aria-describedby="ayuda-clave-usuario"></label>
         <p id="ayuda-clave-usuario" class="text-xs text-slate-500" data-ayuda-clave hidden>
           Déjala en blanco para conservar la contraseña actual.

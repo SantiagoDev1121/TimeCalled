@@ -13,7 +13,7 @@ TimeCalled es un proyecto escolar que simula la atención de un centro de llamad
 | Llamada | Atender llamadas simuladas en cola, identificar al cliente, vincular un caso y registrar el resultado. El menú indica en verde la llamada activa y muestra el tiempo transcurrido al navegar por otros módulos. |
 | Mis notas | Crear, consultar, editar y eliminar notas propias. Las observaciones guardadas desde un caso aparecen con la etiqueta **Nota de caso** y son visibles para su autor. |
 | Exportación | Exportar Clientes y Casos con los filtros vigentes en CSV UTF-8, Excel `.xlsx` con encabezados fijos y filtros, o una vista imprimible que permite guardar el PDF desde el navegador. |
-| Inicio y Análisis | **Inicio** muestra la cola actual y un resumen de las gestiones históricas. **Análisis** muestra el historial de las llamadas simuladas atendidas. |
+| Inicio y Análisis | **Inicio** muestra la cola actual y un resumen de las gestiones registradas, con su asesor de Laravel o del directorio histórico. **Análisis** muestra el historial de las llamadas simuladas atendidas. |
 
 ## Roles y permisos
 
@@ -29,7 +29,7 @@ Los tres roles pueden crear casos, gestionar clientes, exportar las listas dispo
 
 - PHP 8.2 o superior, Laravel 12 y Eloquent en el servidor.
 - MySQL para los datos de la aplicación y las sesiones. Las pruebas automatizadas usan SQLite en memoria.
-- Blade, HTML, CSS y JavaScript en el navegador. Tailwind y los iconos Lucide se cargan desde CDN.
+- Blade, HTML, CSS y JavaScript en el navegador. Los archivos se sirven desde `public/` y las peticiones usan `fetch`. Tailwind y los iconos Lucide se cargan desde CDN.
 - PhpSpreadsheet genera los archivos Excel.
 
 | Carpeta | Contenido |
