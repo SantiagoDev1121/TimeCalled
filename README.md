@@ -1,82 +1,99 @@
 # TimeCalled
 
-TimeCalled es un proyecto escolar para registrar y consultar atenciones telefónicas. Incluye inicio de sesión, administración de usuarios, roles y clientes, un panel de métricas y una cola de llamadas de demostración.
+TimeCalled es un proyecto escolar que simula la atención de un centro de llamadas para la campaña **Soporte móvil**. Centraliza la cola, los datos de los clientes y el seguimiento de los casos para que el equipo pueda retomar una atención con su historial a mano. Las llamadas se generan como datos de demostración.
 
-## Ejecutar el proyecto
+## Funcionalidades
 
-1. Instala PHP 8.2 o superior con `pdo_mysql`, Composer y MySQL.
-2. Ejecuta `composer install`.
-3. En PowerShell ejecuta `Copy-Item .env.example .env` si todavía no tienes un archivo `.env`.
-4. En `.env`, configura `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME` y `DB_PASSWORD` para la base de desarrollo. Genera la clave con `php artisan key:generate` si `APP_KEY` está vacía.
-5. Para una base nueva, consigue el esquema MySQL del curso y revisa qué tablas incluye antes de aplicar migraciones. Las tablas `rol`, `usuario`, `cliente` y `gestion` no se crean desde este repositorio. La migración de usuarios requiere que `rol` ya exista y que los registros existentes tengan un rol válido.
-6. Con el esquema y las migraciones verificados, ejecuta `php artisan serve` y abre `http://127.0.0.1:8000`.
+| Módulo | Qué permite hacer |
+| --- | --- |
+| Acceso | Iniciar y cerrar sesión. El menú muestra los módulos asignados al rol de la cuenta. |
+| Usuarios y roles | Administrar cuentas, activar o desactivar su acceso y asignar uno de los roles habilitados. |
+| Clientes | Buscar clientes, gestionar sus fichas y consultar sus casos. |
+| Casos | Registrar, clasificar y buscar solicitudes por estado, categoría, prioridad y otros filtros. Cada caso conserva sus datos de seguimiento y la relación con el cliente y el asesor. |
+| Llamada | Atender llamadas simuladas en cola, identificar al cliente, vincular un caso y registrar el resultado. El menú indica en verde la llamada activa y muestra el tiempo transcurrido al navegar por otros módulos. |
+| Mis notas | Crear, consultar, editar y eliminar notas propias. Las observaciones guardadas desde un caso aparecen con la etiqueta **Nota de caso** y son visibles para su autor. |
+| Exportación | Exportar Clientes y Casos con los filtros vigentes en CSV UTF-8, Excel `.xlsx` con encabezados fijos y filtros, o una vista imprimible que permite guardar el PDF desde el navegador. |
+| Inicio y Análisis | **Inicio** muestra la cola actual y un resumen de las gestiones históricas. **Análisis** muestra el historial de las llamadas simuladas atendidas. |
 
-La vista actual carga JavaScript y CSS desde `public/`. Para esa vista no hace falta compilar con Vite. Tailwind, Lucide y la fuente usan recursos externos.
+## Roles y permisos
 
-## Verificar cambios
+| Rol | Módulos habilitados | Permisos de atención y casos |
+| --- | --- | --- |
+| Admin | Inicio, Usuarios y roles, Análisis, Clientes, Casos, Llamada, Mis notas | Atiende llamadas, consulta el historial general y puede asignar, editar y eliminar casos. |
+| Supervisor | Inicio, Análisis, Clientes, Casos, Mis notas | Consulta el historial general y puede asignar y editar casos. |
+| Asesor | Clientes, Casos, Llamada, Notas | Atiende y consulta sus propias llamadas. Puede editar casos asignados a su cuenta o vinculados a su llamada activa. |
 
-- `php artisan route:list --path=api -v` muestra los métodos, endpoints, controladores y permisos por ruta.
-- `php artisan test` ejecuta las pruebas del repositorio. Las pruebas usan SQLite en memoria. Genera `APP_KEY` primero si vas a ejecutar la prueba de la portada.
-- En una base MySQL de desarrollo, inicia sesión como Admin. Crea un usuario temporal con uno de los roles permitidos y comprueba que solo pueda abrir los módulos de su rol. Después, elimina el usuario de prueba.
-- Desde el módulo **Clientes**, comprueba que los nombres con tildes y signos como `&` y `<` se muestran como texto. En el módulo **Llamada**, verifica el registro de una gestión y revisa **Inicio** para comprobar que aparece en el historial.
+Los tres roles pueden crear casos, gestionar clientes, exportar las listas disponibles y gestionar sus propias notas. El menú también incluye **Perfil**, **Chat** y **Configuración** como pantallas informativas.
 
-El sembrador incluye cuentas de muestra y una contraseña de prueba. Úsalo únicamente con una base local de demostración.
+## Tecnologías y estructura
 
-La matriz de módulos está en `config/permisos.php`. Las peticiones que cambian datos usan la cookie de sesión y el token CSRF que entrega Laravel. Para probar desde el navegador, abre la portada, inicia sesión y usa los formularios del módulo correspondiente.
+- PHP 8.2 o superior, Laravel 12 y Eloquent en el servidor.
+- MySQL para los datos de la aplicación y las sesiones. Las pruebas automatizadas usan SQLite en memoria.
+- Blade, HTML, CSS y JavaScript en el navegador. Tailwind y los iconos Lucide se cargan desde CDN.
+- PhpSpreadsheet genera los archivos Excel.
 
-## Consultar la base local en DBeaver
+| Carpeta | Contenido |
+| --- | --- |
+| `routes/` | Rutas web, rutas de la API y comandos de consola. |
+| `app/Http/Controllers/` | Validaciones y operaciones de cada módulo. |
+| `app/Http/Middleware/` | Comprobación de sesión y rol antes de ejecutar las rutas protegidas. |
+| `app/Models/` | Modelos Eloquent y relaciones de la base de datos. |
+| `config/` | Configuración de Laravel y matriz de permisos del proyecto. |
+| `database/migrations/` y `database/seeders/` | Cambios de esquema y datos de demostración. |
+| `resources/views/` | Vista principal de la interfaz y plantilla imprimible de exportación. |
+| `public/js/` y `public/css/` | Interacciones y estilos que carga el navegador. |
+| `tests/` | Pruebas del acceso, los permisos y los flujos principales. |
 
-1. Si el entorno de demostración está detenido, inicia los servicios desde PowerShell con `& "$env:LOCALAPPDATA\TimeCalledLocal\iniciar-timecalled.ps1"`.
-2. En DBeaver, crea una conexión nueva y elige **MySQL**. Copia de `.env` los valores de `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME` y `DB_PASSWORD`. En el entorno de demostración, el host es `127.0.0.1`, el puerto es `3307` y el nombre de la base y del usuario es `timecalled_local`.
-3. Pulsa **Test Connection**. Si DBeaver solicita el driver, pulsa **Download** y repite la prueba. Guarda la conexión con **Finish**.
-4. Desde la raíz del proyecto, ejecuta `php artisan migrate:status` para revisar qué migraciones se aplicaron. En una base de demostración preparada con el esquema del curso, `php artisan migrate --seed` aplica las pendientes y carga datos ficticios. Cada ejecución del sembrador añade cuentas de muestra.
-5. Actualiza **Tables** en DBeaver y verifica que existan `migrations`, `rol`, `users`, `cliente`, `caso`, `llamadas` y `gestion`. Puedes consultar los roles con `SELECT id_rol, nombre_rol FROM rol ORDER BY id_rol;`.
+## Instalación local
 
-En esta máquina, si `php` no está en el PATH, usa el PHP del entorno local:
+Necesitas Git, Composer 2, PHP 8.2 o superior y MySQL. Activa las extensiones PHP `pdo_mysql`, `mbstring`, `gd`, `zip` y las extensiones XML que indica Composer. Activa `pdo_sqlite` si también vas a ejecutar las pruebas.
 
-```powershell
-$entorno = Join-Path $env:LOCALAPPDATA 'TimeCalledLocal'
-$env:PHPRC = Join-Path $entorno 'php.ini'
-& (Join-Path $entorno 'php/php.exe') artisan migrate:status
-# Solo para cargar datos ficticios en una base local de demostración:
-& (Join-Path $entorno 'php/php.exe') artisan migrate --seed
+1. Clona el repositorio e instala las dependencias.
+
+   ```bash
+   git clone https://github.com/SantiagoDev1121/TimeCalled.git
+   cd TimeCalled
+   composer install
+   composer check-platform-reqs
+   ```
+
+2. Crea una base local en MySQL e importa el esquema base del curso. Ese esquema aporta `rol`, `cliente`, `usuario` y `gestion`. El archivo SQL del curso se obtiene por separado.
+3. Copia `.env.example` a `.env` con `Copy-Item .env.example .env` en PowerShell o `cp .env.example .env` en Bash. Completa `DB_DATABASE`, `DB_USERNAME` y `DB_PASSWORD` con los datos locales y ajusta `DB_HOST` y `DB_PORT` si corresponde. Conserva `APP_ENV=local` para usar los datos de demostración.
+4. Genera la clave de la aplicación y prepara las tablas y cuentas de prueba.
+
+   ```bash
+   php artisan key:generate
+   php artisan migrate --seed
+   ```
+
+5. Inicia el servidor con `php artisan serve` y abre `http://127.0.0.1:8000`. La vista principal usa los archivos de `public/` y los recursos CDN.
+
+### Usuarios y datos de demostración
+
+El sembrador principal prepara los roles **Admin**, **Supervisor** y **Asesor**, una cuenta de prueba `test@example.com` con rol Admin y varias cuentas de asesor con contraseñas aleatorias. Para entrar en una instalación local, crea una cuenta con tu propio correo y contraseña.
+
+```bash
+php artisan usuarios:crear-admin admin.proyecto@timecalled.test
 ```
 
-| Error | Qué revisar |
-|---|---|
-| Conexión rechazada o tiempo de espera | Arranca el entorno y comprueba `Test-NetConnection 127.0.0.1 -Port 3307`. El puerto `3306` corresponde a la otra instancia MySQL de este equipo. |
-| Acceso denegado | Revisa usuario y contraseña de `.env`, usa `127.0.0.1` y confirma los permisos sobre la base con su administrador. |
-| Driver de DBeaver sin descargar | Abre **Driver Manager**, selecciona MySQL y revisa **Libraries → Download/Update** y la configuración del proxy si aplica. |
-| Artisan muestra `could not find driver` | En PHP, verifica que esté habilitado `pdo_mysql`. El driver JDBC de DBeaver se configura por separado. |
-| Tabla `rol` inexistente al migrar | Prepara primero el esquema del curso. La migración que agrega roles a `users` depende de esa tabla. |
+El comando solicita la contraseña en la consola sin mostrarla. Si el correo ya existe, conserva la cuenta existente. Usa otro correo de prueba para crear una cuenta nueva. Con una sesión Admin puedes crear cuentas Supervisor y Asesor y cambiar contraseñas desde **Usuarios**.
 
-Consulta la documentación de DBeaver para [crear una conexión](https://dbeaver.com/docs/dbeaver/Create-Connection/) y [administrar drivers](https://dbeaver.com/docs/dbeaver/Driver-Manager/).
+Puedes agregar una llamada simulada con un teléfono de ejemplo o generar un lote de 20 llamadas. Para el lote, registra primero al menos un cliente con teléfono en **Clientes**. El sembrador del lote conserva las llamadas existentes y puedes ejecutarlo otra vez sin duplicarlas.
 
-## Consultar los casos de un cliente
-
-En **Clientes**, pulsa **Ver casos** en una fila y luego selecciona el número del caso. Se abre el detalle en `/casos/{id}`, que también funciona si recargas o entras por el enlace. **Volver al cliente** abre nuevamente su ficha en `/clientes/{id}`. En **Casos** puedes filtrar por estado, prioridad y categoría, y registrar casos nuevos de soporte móvil.
-
-Admin y Supervisor pueden editar y reasignar casos. Asesor puede editar sus casos y los que vincule a una llamada propia en curso. Solo Admin puede eliminar un caso, siempre que no tenga llamadas asociadas.
-
-La migración de `caso` requiere `cliente.id_cliente` de tipo `BIGINT UNSIGNED` en MySQL. Comprueba el tipo si usas otro esquema. La clave foránea protege los casos de un borrado accidental del cliente.
-
-En la instancia local hay un caso ficticio para Roberto Peña (`DEMO-001`). Puedes generar el mismo ejemplo con `php artisan db:seed --class=SembradorCasosDemostracion` en una base de desarrollo que ya tenga ese cliente.
-
-## Probar la cola de llamadas
-
-En una base local con las migraciones aplicadas, prepara las llamadas de prueba desde la raíz del proyecto:
-
-```powershell
-php artisan db:seed --class=SembradorLlamadasDemostracion
-php artisan llamadas:generar
-php artisan llamadas:generar "+57 300 000 0001"
+```bash
+php artisan llamadas:generar 0001000001
+php artisan db:seed --class=SembradorVeinteLlamadasDemostracion
 ```
 
-El sembrador usa un teléfono registrado del cliente `DEMO-001` y otro ficticio. El comando sin teléfono agrega un número ficticio. Con teléfono, lo vincula si encuentra un único cliente por contacto o por llamadas anteriores.
+## Ejemplo de atención
 
-1. Como Admin o Asesor, abre **Llamada**, pulsa **Actualizar** y selecciona **Atender** en la cola.
-2. Si el número está registrado, se muestran los datos del cliente y sus casos. Si aparece **Cliente no registrado**, regístralo o vincúlalo con un cliente existente.
-3. Crea un caso desde la atención o vincula uno del cliente y pulsa **Gestionar**. Guarda una nota, selecciona un resultado y finaliza.
-4. Consulta el registro en **Ver mi historial**. Admin y Supervisor pueden consultar el historial completo en **Análisis**, y Supervisor tiene acceso de lectura.
+1. Entra con una cuenta Asesor o Admin. Abre **Llamada** y pulsa **Atender** sobre una llamada en cola. El sistema registra quién la tomó y cuánto esperó el cliente.
+2. Si reconoce el número, consulta la ficha y el historial. Si el número es nuevo, registra al cliente o vincula una ficha existente.
+3. Crea un caso de soporte móvil o vincula uno anterior. Abre otro módulo para consultar información y vuelve desde el indicador verde del menú. El cronómetro se calcula desde la hora de inicio registrada.
+4. Pulsa **Finalizar llamada**, selecciona el resultado y confirma. La aplicación guarda la duración y las observaciones de la atención. También puedes guardar una observación privada desde el detalle del caso.
 
-Las atenciones nuevas se guardan en `llamadas`. Las gestiones anteriores siguen disponibles en **Inicio**. Al recargar la aplicación, abre **Llamada** para recuperar tu atención en curso.
+## Pruebas y mejoras a futuro
+
+Ejecuta `php artisan test` para comprobar los permisos y los flujos automatizados. Para una prueba manual, sigue el ejemplo de atención y exporta una lista filtrada para comprobar que los archivos contienen los mismos registros.
+
+Como próximos pasos, el proyecto podría sumar una búsqueda por título de nota, filtros por fecha en Análisis y una guía de ejercicios con escenarios de soporte móvil.

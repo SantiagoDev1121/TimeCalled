@@ -6,9 +6,14 @@ use App\Models\Caso;
 use App\Models\Llamada;
 use App\Models\Rol;
 use App\Models\User;
+use Database\Seeders\SembradorVeinteLlamadasDemostracion;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
+use PhpOffice\PhpSpreadsheet\Reader\Xlsx;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use Tests\TestCase;
 
 class PermisosPorRolTest extends TestCase
@@ -41,9 +46,10 @@ class PermisosPorRolTest extends TestCase
 
     public function test_asesor_consulta_clientes_y_recibe_solo_sus_modulos(): void
     {
-        $asesor = User::factory()->create();
+        $clave = Str::random(24);
+        $asesor = User::factory()->create(['password' => Hash::make($clave)]);
 
-        $this->postJson('/api/login', ['correo' => $asesor->email, 'contraseña' => 'password'])
+        $this->postJson('/api/login', ['correo' => $asesor->email, 'contraseña' => $clave])
             ->assertOk()
             ->assertJsonPath('user.modulos', ['Perfil', 'Clientes', 'Casos', 'Llamada', 'Chat', 'Notas', 'Configuración']);
         $this->assertAuthenticatedAs($asesor);
@@ -81,7 +87,7 @@ class PermisosPorRolTest extends TestCase
         $this->postJson('/api/usuarios', [
             'nombre' => 'Cuenta de prueba',
             'correo' => 'cuenta@example.test',
-            'contraseña' => 'password',
+            'contraseña' => Str::random(24),
             'id_rol' => $rolFueraDeMatriz->id_rol,
         ])->assertUnprocessable();
     }
@@ -89,11 +95,39 @@ class PermisosPorRolTest extends TestCase
     public function test_un_rol_fuera_de_la_matriz_no_habilita_la_sesion(): void
     {
         $rol = Rol::create(['nombre_rol' => 'Rol antiguo']);
-        $usuario = User::factory()->create(['id_rol' => $rol->id_rol]);
+        $clave = Str::random(24);
+        $usuario = User::factory()->create(['id_rol' => $rol->id_rol, 'password' => Hash::make($clave)]);
 
-        $this->postJson('/api/login', ['correo' => $usuario->email, 'contraseña' => 'password'])
+        $this->postJson('/api/login', ['correo' => $usuario->email, 'contraseña' => $clave])
             ->assertForbidden();
         $this->assertGuest();
+    }
+
+    public function test_comando_de_admin_crea_una_cuenta_sin_duplicarla(): void
+    {
+        $correo = 'admin.local@example.test';
+        $clave = Str::random(24);
+
+        $this->artisan('usuarios:crear-admin', ['correo' => $correo])
+            ->expectsQuestion('Contraseña para la nueva cuenta', $clave)
+            ->assertSuccessful();
+
+        $usuario = User::where('email', $correo)->firstOrFail();
+        $this->assertSame('Admin', $usuario->rol->nombre_rol);
+        $this->assertSame('Activo', $usuario->estado);
+        $this->assertTrue(Hash::check($clave, $usuario->password));
+
+        $this->artisan('usuarios:crear-admin', ['correo' => $correo, '--nombre' => 'Otro nombre'])
+            ->expectsOutput('El correo ya está registrado. Se conservó la cuenta existente.')
+            ->assertSuccessful();
+
+        $this->assertSame(1, User::where('email', $correo)->count());
+        $this->assertSame('Administrador de prueba', $usuario->fresh()->name);
+        $this->assertSame($usuario->password, $usuario->fresh()->password);
+
+        $this->postJson('/api/login', ['correo' => $correo, 'contraseña' => $clave])
+            ->assertOk()
+            ->assertJsonPath('user.nombre_rol', 'Admin');
     }
 
     public function test_asesor_consulta_el_historial_y_el_detalle_del_caso(): void
@@ -173,8 +207,10 @@ class PermisosPorRolTest extends TestCase
             'numero_linea' => $numero, 'canal_origen' => 'llamada', 'categoria' => 'falla_senal',
         ];
         $this->actingAs($otroAsesor)->postJson("/api/llamadas/{$regreso->id}/atender")->assertOk();
+        $this->getJson('/api/casos')->assertJsonPath('casos.0.puede_editar', false);
         $this->putJson("/api/casos/{$caso['id_caso']}", $datosCaso)->assertForbidden();
         $this->putJson("/api/llamadas/{$regreso->id}/caso", ['caso_id' => $caso['id_caso']])->assertOk();
+        $this->getJson('/api/casos')->assertJsonPath('casos.0.puede_editar', true);
         $this->putJson("/api/casos/{$caso['id_caso']}", $datosCaso)->assertOk()
             ->assertJsonPath('caso.llamada_id', $llamada->id)
             ->assertJsonPath('caso.usuario_id', $asesor->id);
@@ -187,5 +223,161 @@ class PermisosPorRolTest extends TestCase
 
         $admin = User::factory()->create(['id_rol' => 1]);
         $this->actingAs($admin)->deleteJson("/api/casos/{$caso['id_caso']}")->assertConflict();
+    }
+
+    public function test_sembrador_de_veinte_llamadas_no_repite_una_llamada_ya_atendida(): void
+    {
+        DB::table('cliente')->insert([
+            'identificacion' => 'DEMO-LLAMADAS',
+            'nombre' => 'Cliente de prueba',
+            'telefono_contacto' => '5550100',
+        ]);
+        Llamada::encolar('5550100');
+
+        $this->seed(SembradorVeinteLlamadasDemostracion::class);
+        $lote = Llamada::whereNotNull('referencia_demo');
+        $this->assertSame(20, (clone $lote)->where('estado', 'en_cola')->count());
+        $this->assertSame(10, (clone $lote)->whereNotNull('cliente_id')->count());
+        $this->assertSame(20, (clone $lote)->distinct()->count('fecha_ingreso_cola'));
+
+        (clone $lote)->firstOrFail()->update(['estado' => 'finalizada']);
+        $this->seed(SembradorVeinteLlamadasDemostracion::class);
+        $this->assertSame(21, Llamada::count());
+        $this->assertSame(1, (clone $lote)->where('estado', 'finalizada')->count());
+    }
+
+    public function test_exportaciones_respetan_filtros_y_permisos(): void
+    {
+        $idCliente = DB::table('cliente')->insertGetId([
+            'identificacion' => '00042',
+            'nombre' => 'Inés Peña',
+            'telefono_contacto' => '+57 300 000 0042',
+        ]);
+        $asesor = User::factory()->create(['name' => 'Álvaro Ruiz']);
+        $datosCaso = [
+            'id_cliente' => $idCliente,
+            'usuario_id' => $asesor->id,
+            'asunto' => 'Problema de señal',
+            'descripcion' => 'Detalle privado del caso.',
+            'categoria' => 'falla_senal',
+            'estado' => 'abierto',
+        ];
+        $coincidente = Caso::create($datosCaso + ['prioridad' => 'alta']);
+        $otro = Caso::create($datosCaso + ['prioridad' => 'media']);
+
+        $this->get('/api/clientes/exportar?formato=csv')->assertUnauthorized();
+        $inactivo = User::factory()->create(['estado' => 'Inactivo']);
+        $this->actingAs($inactivo)->get('/api/casos/exportar?formato=pdf')->assertForbidden();
+
+        $this->actingAs($asesor);
+        $filtros = 'categoria=falla_senal&estado=abierto&prioridad=alta';
+        $this->getJson('/api/casos?'.$filtros)->assertJsonCount(1, 'casos')
+            ->assertJsonPath('casos.0.numero_caso', $coincidente->numero_caso);
+        $csv = $this->get('/api/casos/exportar?formato=csv&'.$filtros)->assertDownload('casos.csv')->streamedContent();
+        $this->assertStringStartsWith("\xEF\xBB\xBF", $csv);
+        $this->assertStringContainsString('Fecha de cierre', $csv);
+        $this->assertStringContainsString($coincidente->numero_caso, $csv);
+        $this->assertStringContainsString('Álvaro Ruiz', $csv);
+        $this->assertStringNotContainsString($otro->numero_caso, $csv);
+        $this->assertStringNotContainsString('Detalle privado del caso.', $csv);
+
+        $excel = $this->get('/api/clientes/exportar?formato=excel')->assertDownload('clientes.xlsx')->streamedContent();
+        $libro = $this->abrirExcel($excel);
+        $hoja = $libro->getActiveSheet();
+        $this->assertSame('Documento', $hoja->getCell('B1')->getValue());
+        $this->assertSame('00042', $hoja->getCell('B2')->getValue());
+        $this->assertSame('+57 300 000 0042', $hoja->getCell('D2')->getValue());
+        $this->assertTrue($hoja->getStyle('A1')->getFont()->getBold());
+        $this->assertSame('1E3A8A', $hoja->getStyle('A1')->getFill()->getStartColor()->getRGB());
+        $this->assertSame('thin', $hoja->getStyle('D2')->getBorders()->getBottom()->getBorderStyle());
+        $this->assertGreaterThan(0, $hoja->getColumnDimension('D')->getWidth());
+        $this->assertSame('A2', $hoja->getFreezePane());
+        $this->assertSame('A1:D2', $hoja->getAutoFilter()->getRange());
+        $libro->disconnectWorksheets();
+
+        $excelCasos = $this->get('/api/casos/exportar?formato=excel&'.$filtros)
+            ->assertDownload('casos.xlsx')->streamedContent();
+        $libro = $this->abrirExcel($excelCasos);
+        $hoja = $libro->getActiveSheet();
+        $this->assertSame('Fecha de cierre', $hoja->getCell('H1')->getValue());
+        $this->assertSame($coincidente->numero_caso, $hoja->getCell('A2')->getValue());
+        $this->assertSame('Álvaro Ruiz', $hoja->getCell('F2')->getValue());
+        $this->assertSame(2, $hoja->getHighestDataRow());
+        $libro->disconnectWorksheets();
+
+        $excelVacio = $this->get('/api/casos/exportar?formato=excel&prioridad=urgente')
+            ->assertDownload('casos.xlsx')->streamedContent();
+        $libro = $this->abrirExcel($excelVacio);
+        $this->assertSame(1, $libro->getActiveSheet()->getHighestDataRow());
+        $libro->disconnectWorksheets();
+        $this->get('/api/casos/exportar?formato=pdf&'.$filtros)->assertOk()
+            ->assertSee('Imprimir o guardar como PDF')->assertSee($coincidente->numero_caso)
+            ->assertDontSee($otro->numero_caso);
+        $this->getJson('/api/clientes/exportar?formato=xlsx')->assertUnprocessable();
+    }
+
+    public function test_notas_solo_son_visibles_y_editables_por_quien_las_creo(): void
+    {
+        $asesor = User::factory()->create();
+        $admin = User::factory()->create(['id_rol' => 1]);
+        $rolSupervisor = Rol::create(['nombre_rol' => 'Supervisor']);
+        $supervisor = User::factory()->create(['id_rol' => $rolSupervisor->id_rol]);
+        $cliente = DB::table('cliente')->insertGetId([
+            'identificacion' => 'NOTA-DEMO',
+            'nombre' => 'Cliente de la nota',
+            'telefono_contacto' => '+57 300 000 0000',
+        ]);
+        $caso = Caso::create([
+            'id_cliente' => $cliente,
+            'asunto' => 'Seguimiento de soporte',
+            'descripcion' => 'Caso de prueba.',
+        ]);
+
+        $this->getJson('/api/notas')->assertUnauthorized();
+        $this->actingAs($asesor)->postJson('/api/notas', ['contenido' => 'Sin título.'])
+            ->assertUnprocessable()->assertJsonValidationErrors('titulo');
+        $this->postJson('/api/notas', ['titulo' => 'Intento', 'contenido' => 'Texto', 'usuario_id' => $admin->id])
+            ->assertUnprocessable()->assertJsonValidationErrors('usuario_id');
+        $personal = $this->postJson('/api/notas', ['titulo' => 'Recordatorio', 'contenido' => 'Revisar mi lista.'])
+            ->assertCreated()->assertJsonPath('nota.usuario_id', $asesor->id)->json('nota.id');
+        $deCaso = $this->postJson('/api/notas', [
+            'caso_id' => $caso->id_caso,
+            'contenido' => 'Observaciones del caso.',
+            'nombre_cliente' => 'Nombre suministrado por el navegador',
+        ])->assertCreated()->assertJsonPath('nota.nombre_cliente', 'Cliente de la nota')
+            ->assertJsonPath('nota.numero_cliente', '+57 300 000 0000')
+            ->assertJsonPath('nota.titulo', null)->json('nota.id');
+        $this->getJson('/api/notas')->assertOk()->assertJsonCount(2, 'notas');
+
+        foreach ([$admin, $supervisor] as $otroUsuario) {
+            $this->actingAs($otroUsuario)->getJson('/api/notas')->assertOk()->assertJsonCount(0, 'notas');
+            $this->getJson("/api/notas/$personal")->assertNotFound();
+            $this->putJson("/api/notas/$personal", ['titulo' => 'Cambio', 'contenido' => 'Ajeno'])->assertNotFound();
+            $this->deleteJson("/api/notas/$deCaso")->assertNotFound();
+        }
+
+        $this->actingAs($admin)->deleteJson("/api/casos/{$caso->id_caso}")->assertConflict();
+        $this->deleteJson("/api/usuarios/{$asesor->id}")->assertConflict();
+
+        $this->actingAs($asesor)->putJson("/api/notas/$personal", ['titulo' => 'Revisión', 'contenido' => 'Lista actualizada.'])
+            ->assertOk()->assertJsonPath('nota.titulo', 'Revisión');
+        $this->getJson("/api/notas/$deCaso")->assertOk()->assertJsonPath('nota.caso.numero_caso', $caso->numero_caso);
+        $this->putJson("/api/notas/$deCaso", ['contenido' => 'Intento de cambio', 'caso_id' => null])
+            ->assertUnprocessable()->assertJsonValidationErrors('caso_id');
+        $this->putJson("/api/notas/$deCaso", ['contenido' => 'Observaciones revisadas.'])
+            ->assertOk()->assertJsonPath('nota.caso_id', $caso->id_caso);
+        $this->deleteJson("/api/notas/$personal")->assertOk();
+        $this->getJson("/api/notas/$personal")->assertNotFound();
+    }
+
+    private function abrirExcel(string $contenido): Spreadsheet
+    {
+        $archivo = tempnam(sys_get_temp_dir(), 'timecalled-');
+        try {
+            file_put_contents($archivo, $contenido);
+            return (new Xlsx())->load($archivo);
+        } finally {
+            unlink($archivo);
+        }
     }
 }

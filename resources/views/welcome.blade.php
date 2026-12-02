@@ -10,6 +10,7 @@
   <!-- Lucide Icons CDN -->
   <script src="https://unpkg.com/lucide@latest"></script>
   <link rel="stylesheet" href="{{ asset('css/styles.css') }}">
+  <link rel="stylesheet" href="{{ asset('css/llamadas.css') }}">
 </head>
 <body class="bg-slate-900 text-slate-100 antialiased min-h-screen">
 
@@ -190,8 +191,11 @@
   </div>
 
   <script src="{{ asset('js/script.js') }}"></script>
+  <script src="{{ asset('js/usuarios.js') }}"></script>
+  <script src="{{ asset('js/clientes.js') }}"></script>
   <script src="{{ asset('js/casos.js') }}"></script>
   <script src="{{ asset('js/llamadas.js') }}"></script>
+  <script src="{{ asset('js/notas.js') }}"></script>
   <script>
     // Inicializar iconos de Lucide
     lucide.createIcons();

@@ -2,11 +2,42 @@ const estiloPanelLlamada = "space-y-3 rounded-2xl border border-slate-200 bg-whi
 const estiloBotonLlamada = "rounded-lg bg-blue-600 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50";
 const estiloSecundarioLlamada = "rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold disabled:opacity-50";
 
-function usarFormularioLlamada(formulario, guardar) {
+let inicioLlamadaMenu = null;
+let versionLlamadaMenu = 0;
+
+function pintarIndicadorLlamada() {
+  const boton = document.querySelector("[data-menu-llamada]");
+  if (!boton) return;
+
+  const contador = boton.querySelector("[data-contador-llamada]");
+  const activa = Number.isFinite(inicioLlamadaMenu);
+  boton.toggleAttribute("data-llamada-activa", activa);
+  boton.setAttribute("aria-label", activa ? "Llamada activa" : "Llamada");
+  contador.hidden = !activa;
+  contador.textContent = activa
+    ? formatTimer(Math.max(0, Math.floor((Date.now() - inicioLlamadaMenu) / 1000)))
+    : "";
+}
+
+function fijarLlamadaMenu(llamada) {
+  versionLlamadaMenu++;
+  inicioLlamadaMenu = llamada?.fecha_inicio ? Date.parse(llamada.fecha_inicio) : null;
+  pintarIndicadorLlamada();
+}
+
+async function consultarAtencionPropia() {
+  const version = ++versionLlamadaMenu;
+  const datos = await consultarApi("llamadas?estado=en_curso&propias=1");
+  // Una respuesta anterior no debe sobrescribir un cambio de estado más reciente.
+  if (version === versionLlamadaMenu) fijarLlamadaMenu(datos.llamadas[0] ?? null);
+  return datos;
+}
+
+function usarFormularioLlamada(formulario, guardar, aviso = formulario.querySelector("[role=status]")) {
+  mostrarValidacionDeFormulario(formulario, aviso);
   formulario.addEventListener("submit", async evento => {
     evento.preventDefault();
     const boton = evento.submitter;
-    const aviso = formulario.querySelector("[role=status]");
     if (boton) boton.disabled = true;
     aviso.textContent = "";
     try {
@@ -21,7 +52,7 @@ function usarFormularioLlamada(formulario, guardar) {
 
 async function abrirModuloLlamada(contenedor) {
   const modulo = document.createElement("div");
-  modulo.className = "grid gap-4 lg:grid-cols-[2fr_1fr]";
+  modulo.className = "llamada-modulo";
   modulo.innerHTML = `
     <section class="${estiloPanelLlamada}" data-atencion></section>
     <section class="${estiloPanelLlamada} self-start">
@@ -31,7 +62,7 @@ async function abrirModuloLlamada(contenedor) {
       </div>
       <div data-cola class="space-y-3" aria-live="polite"></div>
     </section>
-    <section class="${estiloPanelLlamada} lg:col-span-2">
+    <section class="${estiloPanelLlamada} llamada-historial">
       <button type="button" class="${estiloSecundarioLlamada}" data-historial>Ver mi historial</button>
       <div data-lista-historial></div>
     </section>`;
@@ -69,8 +100,9 @@ async function abrirModuloLlamada(contenedor) {
   async function cargarAtencion() {
     atencion.textContent = "Consultando atención...";
     try {
-      const { llamadas, resultados } = await consultarApi("llamadas?estado=en_curso&propias=1");
+      const { llamadas, resultados } = await consultarAtencionPropia();
       activa = llamadas[0] ?? null;
+      modulo.classList.toggle("llamada-modulo-activo", Boolean(activa));
       if (!activa) {
         atencion.innerHTML = '<h3 class="font-bold">Atención</h3><p>Selecciona una llamada de la cola para empezar.</p>';
         return;
@@ -95,7 +127,8 @@ async function abrirModuloLlamada(contenedor) {
     for (const accion of cola.querySelectorAll("[data-atender]")) accion.disabled = true;
     let aviso = "";
     try {
-      await consultarApi(`llamadas/${boton.dataset.atender}/atender`, "POST");
+      const { llamada } = await consultarApi(`llamadas/${boton.dataset.atender}/atender`, "POST");
+      fijarLlamadaMenu(llamada);
     } catch (error) {
       aviso = error.message;
     }
@@ -114,30 +147,67 @@ async function abrirModuloLlamada(contenedor) {
   await cargarCola();
 }
 
+function botonCircularLlamada(accion, icono, etiqueta, atributos = "") {
+  return `<button type="button" class="llamada-control" data-${accion} ${atributos}>
+    <span class="llamada-control-icono" aria-hidden="true"><i data-lucide="${icono}"></i></span>
+    <span data-etiqueta>${etiqueta}</span>
+  </button>`;
+}
+
 function mostrarLlamadaActiva(panel, llamada, resultados, alFinalizar) {
   panel.innerHTML = `
-    <div class="flex flex-wrap items-start justify-between gap-2">
-      <div><h3 class="font-bold">Llamada #${llamada.id} <span data-estado>en curso</span></h3>
-        <p>Número entrante ${escaparHtml(llamada.telefono)}</p>
-        <p class="text-xs text-slate-600">Espera ${formatTimer(llamada.tiempo_espera_segundos ?? 0)}</p></div>
-      <p data-reloj class="font-mono text-xl font-bold text-blue-700"></p>
-    </div>
-    <div class="flex gap-2">
-      <button type="button" class="${estiloSecundarioLlamada}" data-pausa aria-pressed="false">Pausar</button>
-      <button type="button" class="${estiloSecundarioLlamada}" data-silencio aria-pressed="false">Silenciar</button>
-    </div>
-    <div data-ficha class="space-y-3 border-y border-slate-200 py-3"></div>
-    <form class="space-y-3">
-      <label class="block font-semibold">Notas de la atención
-        <textarea name="observaciones" maxlength="10000" rows="3" class="${estiloCampoCaso}">${escaparHtml(llamada.observaciones)}</textarea>
-      </label>
-      <button type="button" data-notas class="${estiloSecundarioLlamada}">Guardar notas</button>
-      <label class="block font-semibold">Resultado
-        <select name="resultado" required class="${estiloCampoCaso}">${opcionesSelector(resultados, null, "Selecciona un resultado")}</select>
-      </label>
-      <button class="rounded-lg bg-rose-700 px-3 py-2 font-semibold text-white disabled:opacity-50">Finalizar llamada</button>
-      <p role="status" class="text-slate-700"></p>
-    </form>`;
+    <section class="llamada-activa" aria-label="Llamada en curso">
+      <div class="llamada-escenario">
+        <header class="llamada-barra-superior">
+          <div>
+            <span class="llamada-estado" data-estado>En llamada</span>
+            <h3 class="llamada-nombre" data-participante></h3>
+            <p class="llamada-meta">Llamada ${llamada.id} · Espera ${formatTimer(llamada.tiempo_espera_segundos ?? 0)}</p>
+          </div>
+          <div class="llamada-tiempo">
+            <span>Duración</span>
+            <p data-reloj aria-label="Tiempo transcurrido"></p>
+          </div>
+        </header>
+        <div class="llamada-participante">
+          <div class="llamada-avatar" aria-hidden="true">
+            <span data-iniciales hidden></span>
+            <span data-avatar-icono><i data-lucide="user-round"></i></span>
+          </div>
+          <p data-contacto></p>
+        </div>
+        <div class="llamada-controles" aria-label="Controles de llamada">
+          ${botonCircularLlamada("silencio", "mic-off", "Silenciar", 'aria-pressed="false"')}
+          ${botonCircularLlamada("pausa", "pause", "Pausar", 'aria-pressed="false"')}
+          ${botonCircularLlamada("ver-notas", "notebook-pen", "Notas", 'aria-controls="notas-atencion" aria-expanded="false"')}
+          ${botonCircularLlamada("ver-caso", "folder-open", "Caso", 'aria-controls="ficha-atencion"')}
+          <button type="button" class="llamada-finalizar" data-ver-cierre aria-controls="cierre-atencion" aria-expanded="false">
+            <i data-lucide="phone-off" aria-hidden="true"></i> Finalizar llamada
+          </button>
+        </div>
+      </div>
+      <div class="llamada-paneles">
+        <section data-ficha id="ficha-atencion" class="llamada-tarjeta" tabindex="-1" aria-label="Datos del cliente y casos"></section>
+        <form class="llamada-registro">
+          <section id="notas-atencion" class="llamada-tarjeta" hidden>
+            <h4>Notas de la atención</h4>
+            <label>Observaciones
+              <textarea name="observaciones" maxlength="10000" rows="4" class="${estiloCampoCaso}" placeholder="Escribe lo acordado con el cliente…">${escaparHtml(llamada.observaciones)}</textarea>
+            </label>
+            <button type="button" data-notas class="${estiloBotonLlamada}">Guardar notas</button>
+            <p data-aviso-notas role="status" class="llamada-aviso"></p>
+          </section>
+          <section id="cierre-atencion" class="llamada-tarjeta" hidden>
+            <h4>Cerrar atención</h4>
+            <label>Resultado
+              <select name="resultado" required class="${estiloCampoCaso}">${opcionesSelector(resultados, null, "Selecciona un resultado")}</select>
+            </label>
+            <button type="submit" class="llamada-finalizar">Confirmar y finalizar</button>
+            <p role="status" class="llamada-aviso"></p>
+          </section>
+        </form>
+      </div>
+    </section>`;
   const reloj = panel.querySelector("[data-reloj]");
   const pausa = panel.querySelector("[data-pausa]");
   const inicio = Date.parse(llamada.fecha_inicio);
@@ -157,18 +227,34 @@ function mostrarLlamadaActiva(panel, llamada, resultados, alFinalizar) {
       const boton = evento.currentTarget;
       const activo = boton.getAttribute("aria-pressed") !== "true";
       boton.setAttribute("aria-pressed", String(activo));
-      boton.textContent = activo ? inversa : accion;
+      boton.querySelector("[data-etiqueta]").textContent = activo ? inversa : accion;
       if (boton === pausa) {
-        panel.querySelector("[data-estado]").textContent = activo ? "en espera" : "en curso";
+        const estado = panel.querySelector("[data-estado]");
+        estado.textContent = activo ? "En espera" : "En llamada";
+        estado.classList.toggle("llamada-estado-pausada", activo);
         actualizarReloj();
       }
     });
   }
 
-  const formulario = panel.querySelector("form");
+  const formulario = panel.querySelector(".llamada-registro");
+  const ficha = panel.querySelector("[data-ficha]");
+  const notas = formulario.querySelector("#notas-atencion");
+  const cierre = formulario.querySelector("#cierre-atencion");
+  panel.querySelector("[data-ver-notas]").addEventListener("click", evento => {
+    notas.hidden = !notas.hidden;
+    evento.currentTarget.setAttribute("aria-expanded", String(!notas.hidden));
+    if (!notas.hidden) formulario.elements.observaciones.focus();
+  });
+  panel.querySelector("[data-ver-caso]").addEventListener("click", () => ficha.focus());
+  panel.querySelector("[data-ver-cierre]").addEventListener("click", evento => {
+    cierre.hidden = false;
+    evento.currentTarget.setAttribute("aria-expanded", "true");
+    formulario.elements.resultado.focus();
+  });
   formulario.querySelector("[data-notas]").addEventListener("click", async evento => {
     const boton = evento.currentTarget;
-    const aviso = formulario.querySelector("[role=status]");
+    const aviso = formulario.querySelector("[data-aviso-notas]");
     boton.disabled = true;
     try {
       const datos = { observaciones: formulario.elements.observaciones.value };
@@ -182,21 +268,36 @@ function mostrarLlamadaActiva(panel, llamada, resultados, alFinalizar) {
   });
   usarFormularioLlamada(formulario, async datos => {
     await consultarApi(`llamadas/${llamada.id}/finalizar`, "POST", datos);
+    fijarLlamadaMenu(null);
     await alFinalizar();
-  });
-  cargarFichaLlamada(panel.querySelector("[data-ficha]"), llamada.id);
+  }, cierre.querySelector("[role=status]"));
+  function actualizarParticipante(cliente) {
+    panel.querySelector("[data-participante]").textContent = cliente?.nombre ?? llamada.telefono;
+    panel.querySelector("[data-contacto]").textContent = cliente ? llamada.telefono : "Cliente no registrado";
+    const iniciales = panel.querySelector("[data-iniciales]");
+    iniciales.hidden = !cliente;
+    iniciales.textContent = cliente ? obtenerIniciales(cliente.nombre) : "";
+    panel.querySelector("[data-avatar-icono]").hidden = Boolean(cliente);
+  }
+
+  actualizarParticipante(llamada.cliente);
+  window.lucide?.createIcons();
+  cargarFichaLlamada(ficha, llamada.id, actualizarParticipante);
 }
 
-async function cargarFichaLlamada(panel, id) {
+async function cargarFichaLlamada(panel, id, actualizarParticipante) {
   panel.textContent = "Cargando ficha del cliente...";
   try {
     const { llamada } = await consultarApi(`llamadas/${id}`);
+    const recargar = () => cargarFichaLlamada(panel, id, actualizarParticipante);
     if (!llamada.cliente_id) {
-      await mostrarClienteDesconocido(panel, llamada);
+      actualizarParticipante(null);
+      await mostrarClienteDesconocido(panel, llamada, recargar);
       return;
     }
     const { cliente } = await consultarApi(`clientes/${llamada.cliente_id}`);
-    mostrarClienteEnLlamada(panel, llamada, cliente);
+    actualizarParticipante(cliente);
+    mostrarClienteEnLlamada(panel, llamada, cliente, recargar);
   } catch (error) {
     panel.textContent = error.message;
   }
@@ -204,12 +305,13 @@ async function cargarFichaLlamada(panel, id) {
 
 function formularioClienteEnLlamada(contenedor, cliente, telefono, alGuardar) {
   contenedor.innerHTML = `
-    <form class="space-y-2 rounded-lg border p-3">
-      <label class="block">Documento<input required maxlength="80" name="identificacion" class="${estiloCampoCaso}" value="${escaparHtml(cliente?.identificacion)}"></label>
-      <label class="block">Nombre<input required maxlength="255" name="nombre" class="${estiloCampoCaso}" value="${escaparHtml(cliente?.nombre)}"></label>
-      <label class="block">Teléfono de contacto<input required maxlength="50" name="telefono_contacto" class="${estiloCampoCaso}" value="${escaparHtml(cliente?.telefono_contacto ?? telefono)}"></label>
-      <button class="${estiloBotonLlamada}">Guardar cliente</button>
-      <p role="status" class="text-rose-700"></p>
+    <form class="llamada-formulario">
+      <h5>${cliente ? "Editar datos de contacto" : "Registrar cliente"}</h5>
+      <label class="llamada-campo-completo">Nombre completo<input required maxlength="255" name="nombre" class="${estiloCampoCaso}" value="${escaparHtml(cliente?.nombre)}"></label>
+      <label>Documento<input required maxlength="80" name="identificacion" class="${estiloCampoCaso}" value="${escaparHtml(cliente?.identificacion)}"></label>
+      <label>Teléfono de contacto<input type="tel" required maxlength="50" name="telefono_contacto" class="${estiloCampoCaso}" value="${escaparHtml(cliente?.telefono_contacto ?? telefono)}"></label>
+      <div class="llamada-campo-completo"><button class="${estiloBotonLlamada}">Guardar cliente</button></div>
+      <p role="status" class="llamada-aviso llamada-campo-completo"></p>
     </form>`;
   usarFormularioLlamada(contenedor.querySelector("form"), async datos => {
     const respuesta = await consultarApi(
@@ -219,51 +321,53 @@ function formularioClienteEnLlamada(contenedor, cliente, telefono, alGuardar) {
   });
 }
 
-async function mostrarClienteDesconocido(panel, llamada) {
+async function mostrarClienteDesconocido(panel, llamada, recargar) {
   const { clientes } = await consultarApi("clientes");
   panel.innerHTML = `
-    <h4 class="font-bold">Cliente no registrado</h4>
-    <form class="space-y-2">
-      <label class="block">Vincular a un cliente existente<select required name="cliente_id" class="${estiloCampoCaso}">${opcionesSelector(
+    <h4>Cliente no registrado</h4>
+    <form class="llamada-formulario">
+      <label class="llamada-campo-completo">Vincular a un cliente existente<select required name="cliente_id" class="${estiloCampoCaso}">${opcionesSelector(
         Object.fromEntries(clientes.map(cliente => [cliente.id_cliente, `${cliente.nombre} · ${cliente.identificacion}`])),
         null, "Selecciona un cliente"
       )}</select></label>
-      <button class="${estiloSecundarioLlamada}">Vincular cliente</button>
-      <p role="status" class="text-rose-700"></p>
+      <div class="llamada-campo-completo"><button class="${estiloSecundarioLlamada}">Vincular cliente</button></div>
+      <p role="status" class="llamada-aviso llamada-campo-completo"></p>
     </form>
-    <details><summary class="cursor-pointer font-semibold">Registrar un cliente nuevo</summary><div data-registrar class="mt-2"></div></details>`;
+    <details><summary class="cursor-pointer font-semibold text-blue-700">Registrar un cliente nuevo</summary><div data-registrar class="mt-3"></div></details>`;
   const vincular = async clienteId => {
     await consultarApi(`llamadas/${llamada.id}/cliente`, "PUT", { cliente_id: clienteId });
-    await cargarFichaLlamada(panel, llamada.id);
+    await recargar();
   };
   usarFormularioLlamada(panel.querySelector("form"), datos => vincular(datos.cliente_id));
   formularioClienteEnLlamada(panel.querySelector("[data-registrar]"), null, llamada.telefono, vincular);
 }
 
-function mostrarClienteEnLlamada(panel, llamada, cliente) {
+function mostrarClienteEnLlamada(panel, llamada, cliente, recargar) {
   panel.innerHTML = `
-    <h4 class="font-bold">${escaparHtml(cliente.nombre)}</h4>
-    <p>Documento ${escaparHtml(cliente.identificacion)} · Contacto ${escaparHtml(cliente.telefono_contacto)}</p>
+    <h4>${escaparHtml(cliente.nombre)}</h4>
+    <dl class="llamada-datos">
+      <div><dt>Documento</dt><dd>${escaparHtml(cliente.identificacion)}</dd></div>
+      <div><dt>Teléfono de contacto</dt><dd>${escaparHtml(cliente.telefono_contacto)}</dd></div>
+    </dl>
     <div class="flex flex-wrap gap-2">
       <button type="button" class="${estiloSecundarioLlamada}" data-editar-cliente>Editar cliente</button>
-      <button type="button" class="${estiloSecundarioLlamada}" data-nuevo-caso>Crear caso</button>
+      <button type="button" class="${estiloBotonLlamada}" data-nuevo-caso>Crear caso</button>
       ${llamada.caso ? `<button type="button" class="${estiloSecundarioLlamada}" data-editar-caso>Gestionar ${escaparHtml(llamada.caso.numero_caso)}</button>` : ""}
     </div>
     <div data-editor></div>
-    <h5 class="font-semibold">Historial de casos</h5>
-    ${cliente.casos.length ? `<ul class="space-y-1">${cliente.casos.map(caso => `
-      <li>${enlaceCaso(caso)} · ${escaparHtml(caso.asunto)} · ${escaparHtml(etiquetaEstadoCaso(caso.estado))}</li>`).join("")}</ul>
-      <form class="space-y-2">
-        <label class="block">Caso gestionado<select name="caso_id" required class="${estiloCampoCaso}">${opcionesSelector(
+    <h5>Historial de casos</h5>
+    ${cliente.casos.length ? `<ul class="llamada-lista-casos">${cliente.casos.map(caso => `
+      <li>${enlaceCaso(caso)} <span>${escaparHtml(caso.asunto)}</span> <small>${escaparHtml(etiquetaEstadoCaso(caso.estado))}</small></li>`).join("")}</ul>
+      <form class="llamada-formulario">
+        <label class="llamada-campo-completo">Caso gestionado<select name="caso_id" required class="${estiloCampoCaso}">${opcionesSelector(
           Object.fromEntries(cliente.casos.map(caso => [caso.id_caso, `${caso.numero_caso} · ${caso.asunto}`])),
           llamada.caso_id, "Selecciona un caso"
         )}</select></label>
-        <button class="${estiloSecundarioLlamada}">Vincular caso</button>
-        <p role="status" class="text-rose-700"></p>
+        <div class="llamada-campo-completo"><button class="${estiloSecundarioLlamada}">Vincular caso</button></div>
+        <p role="status" class="llamada-aviso llamada-campo-completo"></p>
       </form>` : "<p>Este cliente aún no tiene casos.</p>"}`;
 
   const editor = panel.querySelector("[data-editor]");
-  const recargar = () => cargarFichaLlamada(panel, llamada.id);
   panel.querySelector("[data-editar-cliente]").addEventListener("click", () =>
     formularioClienteEnLlamada(editor, cliente, llamada.telefono, recargar));
   panel.querySelector("[data-nuevo-caso]").addEventListener("click", () =>
@@ -293,10 +397,10 @@ async function mostrarHistorialLlamadas(panel, propias = false, soloNotas = fals
       panel.textContent = soloNotas ? "Aún no hay notas guardadas." : "Aún no hay llamadas atendidas.";
       return;
     }
-    panel.innerHTML = `<h3 class="mb-3 font-bold">${soloNotas ? "Notas de mis llamadas" : "Historial de llamadas"}</h3>`
+    panel.innerHTML = (soloNotas ? "" : '<h3 class="mb-3 font-bold">Historial de llamadas</h3>')
       + registros.map(llamada => `
         <details class="mb-2 rounded-lg border border-slate-200 p-3 text-sm">
-          <summary class="cursor-pointer font-semibold">#${llamada.id} · ${escaparHtml(llamada.cliente?.nombre ?? llamada.telefono)} ·
+          <summary class="cursor-pointer font-semibold">${llamada.id} · ${escaparHtml(llamada.cliente?.nombre ?? llamada.telefono)} ·
             ${llamada.estado === "finalizada" ? "Finalizada" : "En curso"}</summary>
           <dl class="mt-2 grid gap-2 sm:grid-cols-2">
             <div><dt class="font-semibold">Número entrante</dt><dd>${escaparHtml(llamada.telefono)}</dd></div>

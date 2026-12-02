@@ -8,12 +8,6 @@ const API_URL = "/api";
 let usuarioActual = null;
 let moduloActivo = "";
 
-// Datos cargados desde la API para los formularios de edición.
-let listaUsuariosBD = [];
-let listaRolesBD = [];
-let listaClientesBD = [];
-let rolesPermitidos = [];
-
 // Las plantillas usan innerHTML. Los valores de la API se insertan como texto.
 function escaparHtml(valor) {
   return String(valor ?? "")
@@ -37,17 +31,6 @@ function solicitarApi(url, opciones = {}) {
   });
 }
 
-async function consultarListado(recurso) {
-  const respuesta = await solicitarApi(`${API_URL}/${recurso}`);
-  const datos = await respuesta.json();
-
-  if (!respuesta.ok || !datos.success) {
-    throw new Error(`No se pudo cargar el listado de ${recurso}.`);
-  }
-
-  return datos;
-}
-
 async function consultarApi(recurso, metodo = "GET", datos = null) {
   const opciones = { method: metodo };
   if (datos !== null) {
@@ -68,6 +51,33 @@ function mostrarAvisoEnTabla(id, columnas, mensaje) {
   cuerpo.innerHTML = `<tr><td colspan="${columnas}" class="p-4 text-center text-slate-500">${escaparHtml(mensaje)}</td></tr>`;
 }
 
+function mostrarValidacionDeFormulario(formulario, aviso) {
+  formulario.addEventListener("invalid", evento => {
+    if (formulario.querySelector(":invalid") !== evento.target) return;
+
+    const etiqueta = evento.target.labels?.[0]?.firstChild?.textContent.trim();
+    aviso.textContent = etiqueta ? `Revisa el campo «${etiqueta}».` : "Revisa los campos obligatorios.";
+  }, true);
+  formulario.addEventListener("input", () => { aviso.textContent = ""; });
+}
+
+function menuExportacion(recurso, filtros = new URLSearchParams()) {
+  const formatos = { csv: "CSV", excel: "Excel", pdf: "PDF" };
+
+  return `<details class="relative text-sm">
+    <summary class="cursor-pointer rounded-lg border border-slate-300 bg-white px-3 py-2 font-semibold text-slate-700">Exportar</summary>
+    <div class="absolute right-0 z-10 mt-1 w-52 space-y-1 rounded-lg border border-slate-200 bg-white p-2 shadow-md">
+      ${Object.entries(formatos).map(([formato, etiqueta]) => {
+        const parametros = new URLSearchParams(filtros);
+        parametros.set("formato", formato);
+        const enlace = `${API_URL}/${recurso}/exportar?${parametros}`;
+        const ventana = formato === "pdf" ? 'target="_blank" rel="noopener"' : "";
+        return `<a href="${escaparHtml(enlace)}" ${ventana} class="block rounded px-3 py-2 text-slate-700 hover:bg-blue-50">${etiqueta}</a>`;
+      }).join("")}
+    </div>
+  </details>`;
+}
+
 // Inicialización al cargar la página
 document.addEventListener("DOMContentLoaded", () => {
   updateLiveClock();
@@ -84,6 +94,7 @@ function updateLiveClock() {
     const now = new Date();
     clock.textContent = now.toLocaleTimeString();
   }
+  if (inicioLlamadaMenu !== null) pintarIndicadorLlamada();
 }
 
 // Botón de alternancia de contraseña (Eye / EyeOff)
@@ -156,16 +167,21 @@ function mostrarSesion(usuario) {
   document.getElementById("view-app").classList.remove("hidden");
   document.getElementById("sidebar-role-name").textContent = usuario.nombre_rol;
   document.getElementById("user-role-badge").textContent = usuario.nombre_rol;
-  document.getElementById("sidebar-user-avatar").textContent = getInitials(usuario.nombre);
+  document.getElementById("sidebar-user-avatar").textContent = obtenerIniciales(usuario.nombre);
   document.getElementById("sidebar-user-name").textContent = usuario.nombre;
   mostrarRutaActual();
+  if (usuario.modulos.includes("Llamada") && moduloActivo !== "Llamada") {
+    consultarAtencionPropia().catch(() => console.warn("No se pudo consultar la llamada activa."));
+  }
 }
 
 // Iniciales de usuario para avatar
-function getInitials(name) {
-  if (!name) return "US";
-  const parts = name.trim().split(" ");
-  return parts.length >= 2 ? (parts[0][0] + parts[1][0]).toUpperCase() : parts[0].slice(0, 2).toUpperCase();
+function obtenerIniciales(nombre) {
+  const palabras = (nombre ?? "").trim().split(/\s+/).filter(Boolean);
+  if (!palabras.length) return "US";
+
+  const iniciales = palabras.length === 1 ? palabras[0].slice(0, 2) : palabras[0][0] + palabras[1][0];
+  return iniciales.toUpperCase();
 }
 
 // Cerrar sesión
@@ -204,13 +220,15 @@ function renderSidebarNav() {
   };
 
   nav.innerHTML = modulos.map(mod => `
-    <button onclick="switchModule('${mod}')" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-xs font-medium transition-all ${moduloActivo === mod ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:text-white hover:bg-slate-800'}">
+    <button type="button" onclick="switchModule('${mod}')" ${mod === "Llamada" ? "data-menu-llamada" : ""} class="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-xs font-medium transition-all ${moduloActivo === mod ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:text-white hover:bg-slate-800'}">
       <i data-lucide="${iconMap[mod] || 'circle'}" class="w-4 h-4"></i>
       <span>${mod}</span>
+      ${mod === "Llamada" ? '<span data-contador-llamada aria-hidden="true" hidden></span>' : ""}
     </button>
   `).join("");
 
   lucide.createIcons();
+  pintarIndicadorLlamada();
 }
 
 function leerRutaDetalle(ruta) {
@@ -283,17 +301,18 @@ async function switchModule(mod, id = null, actualizarRuta = true) {
     fetchDashboardData();
   } else if (mod === "Llamada") {
     await abrirModuloLlamada(container);
-  } else if (mod === "Análisis" || mod === "Notas" || mod === "Mis notas") {
+  } else if (mod === "Análisis") {
     const panel = document.createElement("section");
     panel.className = "rounded-2xl border border-slate-200 bg-white p-6";
     container.replaceChildren(panel);
-    await mostrarHistorialLlamadas(panel, mod !== "Análisis", mod !== "Análisis");
+    await mostrarHistorialLlamadas(panel);
+  } else if (mod === "Notas" || mod === "Mis notas") {
+    await abrirModuloNotas(container);
   } else if (mod === "Usuarios") {
-    container.innerHTML = renderizarModuloUsuarios();
-    await cargarDatosUsuariosYRoles();
+    await abrirModuloUsuarios(container);
   } else if (mod === "Clientes") {
-    container.innerHTML = renderizarModuloClientes();
-    await Promise.all([cargarClientesBD(), id ? mostrarCasosCliente(id) : null]);
+    const directorio = abrirModuloClientes(container);
+    await Promise.all([directorio, id ? mostrarCasosCliente(id) : null]);
   } else if (mod === "Casos") {
     await abrirModuloCasos(container, id);
   } else {
@@ -428,126 +447,6 @@ function renderGenericModule(title) {
 // Gestión de clientes.
 // ============================================================================
 
-function renderizarModuloClientes() {
-  return `
-    <div class="space-y-6">
-      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-
-        <!-- Formulario para Crear o Editar Cliente -->
-        <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm h-fit">
-          <div class="flex items-center justify-between mb-4 border-b border-slate-100 pb-3">
-            <h3 class="font-bold text-slate-900 text-base" id="titulo-form-cliente">Nuevo Cliente</h3>
-            <button type="button" id="btn-cancelar-cliente" onclick="limpiarFormularioCliente()" class="hidden text-xs text-slate-500 hover:text-slate-800 underline">
-              Cancelar
-            </button>
-          </div>
-
-          <form id="form-cliente" onsubmit="event.preventDefault(); guardarCliente();" class="space-y-3.5">
-            <input type="hidden" id="cliente-id" value="">
-
-            <div>
-              <label class="block text-xs font-semibold text-slate-700 mb-1">Identificación</label>
-              <input type="text" id="cliente-identificacion" required placeholder="Ej: 1098765432" class="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs bg-slate-50 outline-none focus:border-blue-600">
-            </div>
-
-            <div>
-              <label class="block text-xs font-semibold text-slate-700 mb-1">Nombre completo</label>
-              <input type="text" id="cliente-nombre" required placeholder="Ej: Roberto Peña" class="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs bg-slate-50 outline-none focus:border-blue-600">
-            </div>
-
-            <div>
-              <label class="block text-xs font-semibold text-slate-700 mb-1">Teléfono de contacto</label>
-              <input type="text" id="cliente-telefono" required placeholder="Ej: +57 300 123 4567" class="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs bg-slate-50 outline-none focus:border-blue-600">
-            </div>
-
-            <button type="submit" id="btn-guardar-cliente" class="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded-lg transition-all shadow-sm">
-              Guardar Cliente
-            </button>
-          </form>
-        </div>
-
-        <!-- Directorio de clientes -->
-        <div class="lg:col-span-2 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
-          <div class="flex items-center justify-between mb-4">
-            <div>
-              <h3 class="font-bold text-slate-900 text-base">Directorio de Clientes</h3>
-            </div>
-            <button onclick="cargarClientesBD()" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all">
-              <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
-              <span>Actualizar</span>
-            </button>
-          </div>
-
-          <div class="overflow-x-auto">
-            <table class="w-full text-left text-xs">
-              <thead class="bg-slate-50 text-slate-500 font-semibold border-b border-slate-200">
-                <tr>
-                  <th class="p-3">ID</th>
-                  <th class="p-3">Identificación</th>
-                  <th class="p-3">Nombre</th>
-                  <th class="p-3">Teléfono</th>
-                  <th class="p-3 text-right">Acciones</th>
-                </tr>
-              </thead>
-              <tbody id="tabla-clientes-body" class="divide-y divide-slate-100">
-                <tr>
-                  <td colspan="5" class="p-4 text-center text-slate-400">Cargando clientes...</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-      </div>
-      <section id="casos-cliente" class="rounded-2xl border border-slate-200 bg-white p-6" aria-live="polite" tabindex="-1">
-        <h3 class="font-bold text-slate-900">Casos</h3>
-        <p class="mt-2 text-sm text-slate-500">Selecciona «Ver casos» en el directorio.</p>
-      </section>
-    </div>
-  `;
-}
-
-async function cargarClientesBD() {
-  try {
-    const datos = await consultarListado("clientes");
-    listaClientesBD = datos.clientes;
-    pintarTablaClientes();
-    lucide.createIcons();
-  } catch (error) {
-    mostrarAvisoEnTabla("tabla-clientes-body", 5, "No se pudieron cargar los clientes.");
-  }
-}
-
-function pintarTablaClientes() {
-  const tbody = document.getElementById("tabla-clientes-body");
-  if (!tbody) return;
-
-  if (listaClientesBD.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="5" class="p-6 text-center text-slate-400">No hay clientes registrados en la base de datos.</td></tr>`;
-    return;
-  }
-
-  tbody.innerHTML = listaClientesBD.map(c => `
-    <tr class="hover:bg-slate-50/70">
-      <td class="p-3 font-mono text-slate-500">#${escaparHtml(c.id_cliente)}</td>
-      <td class="p-3 font-mono text-slate-700">${escaparHtml(c.identificacion)}</td>
-      <td class="p-3 font-semibold text-slate-900">${escaparHtml(c.nombre)}</td>
-      <td class="p-3 font-mono text-slate-600">${escaparHtml(c.telefono_contacto)}</td>
-      <td class="p-3 text-right space-x-1">
-        <a href="/clientes/${encodeURIComponent(c.id_cliente)}" onclick="seguirEnlaceDetalle(event)" class="inline-block rounded bg-blue-50 px-2.5 py-1 text-[11px] font-medium text-blue-700 hover:bg-blue-100">
-          Ver casos
-        </a>
-        <button onclick="prepararEdicionCliente(${Number(c.id_cliente)})" class="px-2.5 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-700 font-medium text-[11px] transition-all">
-          Editar
-        </button>
-        <button onclick="eliminarCliente(${Number(c.id_cliente)})" class="px-2.5 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 font-medium text-[11px] transition-all">
-          Eliminar
-        </button>
-      </td>
-    </tr>
-  `).join("");
-}
-
 function formatearFechaCaso(fecha) {
   return new Date(fecha).toLocaleString("es-CO", { dateStyle: "short", timeStyle: "short" });
 }
@@ -556,6 +455,7 @@ async function mostrarCasosCliente(idCliente) {
   const ficha = document.getElementById("casos-cliente");
   if (!ficha) return;
 
+  ficha.dataset.cliente = idCliente;
   ficha.innerHTML = '<h3 class="font-bold text-slate-900">Casos</h3><div class="mt-3 text-sm text-slate-600">Cargando casos...</div>';
   // Cada consulta actualiza su propio bloque aunque se seleccione otro cliente.
   const contenido = ficha.lastElementChild;
@@ -602,495 +502,6 @@ async function mostrarCasosCliente(idCliente) {
     `);
   } catch (error) {
     contenido.textContent = "No se pudieron cargar los casos.";
-  }
-}
-
-async function guardarCliente() {
-  const id = document.getElementById("cliente-id").value;
-  const identificacion = document.getElementById("cliente-identificacion").value.trim();
-  const nombre = document.getElementById("cliente-nombre").value.trim();
-  const telefono_contacto = document.getElementById("cliente-telefono").value.trim();
-
-  const esEdicion = Boolean(id);
-  const url = esEdicion ? `${API_URL}/clientes/${id}` : `${API_URL}/clientes`;
-  const metodo = esEdicion ? "PUT" : "POST";
-
-  try {
-    const res = await solicitarApi(url, {
-      method: metodo,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ identificacion, nombre, telefono_contacto })
-    });
-
-    const data = await res.json();
-
-    if (data.success) {
-      alert(data.message);
-      limpiarFormularioCliente();
-      await cargarClientesBD();
-    } else {
-      alert(`⚠️ ${data.message}`);
-    }
-  } catch (error) {
-    alert("Error de conexión con el servidor al guardar cliente.");
-  }
-}
-
-function prepararEdicionCliente(idCliente) {
-  const cliente = listaClientesBD.find(c => c.id_cliente == idCliente);
-  if (!cliente) return;
-
-  document.getElementById("cliente-id").value = cliente.id_cliente;
-  document.getElementById("cliente-identificacion").value = cliente.identificacion;
-  document.getElementById("cliente-nombre").value = cliente.nombre;
-  document.getElementById("cliente-telefono").value = cliente.telefono_contacto;
-
-  document.getElementById("titulo-form-cliente").textContent = "Editar Cliente";
-  document.getElementById("btn-guardar-cliente").textContent = "Actualizar Cliente";
-  document.getElementById("btn-cancelar-cliente").classList.remove("hidden");
-}
-
-function limpiarFormularioCliente() {
-  document.getElementById("cliente-id").value = "";
-  document.getElementById("cliente-identificacion").value = "";
-  document.getElementById("cliente-nombre").value = "";
-  document.getElementById("cliente-telefono").value = "";
-
-  document.getElementById("titulo-form-cliente").textContent = "Nuevo Cliente";
-  document.getElementById("btn-guardar-cliente").textContent = "Guardar Cliente";
-  document.getElementById("btn-cancelar-cliente").classList.add("hidden");
-}
-
-async function eliminarCliente(idCliente) {
-  if (!confirm("¿Seguro que deseas eliminar este cliente?")) return;
-
-  try {
-    const res = await solicitarApi(`${API_URL}/clientes/${idCliente}`, {
-      method: "DELETE"
-    });
-    const data = await res.json();
-
-    if (data.success) {
-      alert(data.message);
-      await cargarClientesBD();
-    } else {
-      alert(`⚠️ ${data.message}`);
-    }
-  } catch (error) {
-    alert("Error de conexión al intentar eliminar el cliente.");
-  }
-}
-
-// ============================================================================
-// Gestión de usuarios y roles.
-// ============================================================================
-
-// 1. Estructura visual HTML del módulo de Usuarios y Roles
-function renderizarModuloUsuarios() {
-  return `
-    <div class="space-y-8">
-
-      <!-- SECCIÓN 1: GESTIÓN DE USUARIOS (CRUD COMPLETO) -->
-      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        
-        <!-- Formulario Crear / Editar Usuario -->
-        <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm h-fit">
-          <div class="flex items-center justify-between mb-4">
-            <h3 id="titulo-form-usuario" class="font-bold text-slate-900 text-base">Registrar Nuevo Usuario</h3>
-            <button type="button" id="btn-cancelar-edicion" onclick="limpiarFormularioUsuario()" class="hidden text-xs text-slate-500 hover:text-slate-800 underline">
-              Cancelar edición
-            </button>
-          </div>
-
-          <form id="form-usuario" onsubmit="event.preventDefault(); guardarUsuario();" class="space-y-4">
-            <input type="hidden" id="usuario-id" value="">
-
-            <div>
-              <label class="block text-xs font-semibold text-slate-700 mb-1">Nombre completo</label>
-              <input type="text" id="usuario-nombre" required placeholder="Ej: Laura Gómez" class="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs bg-slate-50 outline-none focus:border-blue-600">
-            </div>
-
-            <div>
-              <label class="block text-xs font-semibold text-slate-700 mb-1">Correo electrónico</label>
-              <input type="email" id="usuario-correo" required placeholder="Ej: laura@timecalled.com" class="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs bg-slate-50 outline-none focus:border-blue-600">
-            </div>
-
-            <div>
-              <label class="block text-xs font-semibold text-slate-700 mb-1">
-                Contraseña <span id="ayuda-password" class="text-[11px] font-normal text-slate-400"></span>
-              </label>
-              <input type="password" id="usuario-password" required placeholder="Ingresa la contraseña" class="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs bg-slate-50 outline-none focus:border-blue-600">
-            </div>
-
-            <div class="grid grid-cols-2 gap-3">
-              <div>
-                <label class="block text-xs font-semibold text-slate-700 mb-1">Rol</label>
-                <select id="usuario-rol" required class="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs bg-slate-50 outline-none focus:border-blue-600">
-                  <option value="">Cargando...</option>
-                </select>
-              </div>
-
-              <div>
-                <label class="block text-xs font-semibold text-slate-700 mb-1">Estado</label>
-                <select id="usuario-estado" required class="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs bg-slate-50 outline-none focus:border-blue-600">
-                  <option value="Activo">Activo</option>
-                  <option value="Inactivo">Inactivo</option>
-                </select>
-              </div>
-            </div>
-
-            <button type="submit" id="btn-guardar-usuario" class="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded-lg transition-all shadow-sm">
-              Guardar Usuario
-            </button>
-          </form>
-        </div>
-
-        <!-- Listado de usuarios -->
-        <div class="lg:col-span-2 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
-          <div class="flex items-center justify-between mb-4">
-            <div>
-              <h3 class="font-bold text-slate-900 text-base">Lista de usuarios</h3>
-            </div>
-            <button onclick="cargarDatosUsuariosYRoles()" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all">
-              <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
-              <span>Actualizar</span>
-            </button>
-          </div>
-
-          <div class="overflow-x-auto">
-            <table class="w-full text-left text-xs">
-              <thead class="bg-slate-50 text-slate-500 font-semibold border-b border-slate-200">
-                <tr>
-                  <th class="p-3">ID</th>
-                  <th class="p-3">Nombre</th>
-                  <th class="p-3">Correo</th>
-                  <th class="p-3">Rol</th>
-                  <th class="p-3">Estado</th>
-                  <th class="p-3 text-right">Acciones</th>
-                </tr>
-              </thead>
-              <tbody id="tabla-usuarios-body" class="divide-y divide-slate-100">
-                <tr>
-                  <td colspan="6" class="p-4 text-center text-slate-400">Cargando usuarios...</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-
-      <!-- Gestión de roles -->
-      <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
-        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-4 border-b border-slate-100 pb-4">
-          <div>
-            <h3 class="font-bold text-slate-900 text-base">Roles del sistema</h3>
-            <p class="text-xs text-slate-500">Administra los roles disponibles para asignar a los usuarios</p>
-          </div>
-
-          <form onsubmit="event.preventDefault(); guardarRol();" class="flex items-center gap-2">
-            <input type="hidden" id="rol-id" value="">
-            <input type="text" id="rol-nombre" required placeholder="Nombre del nuevo rol..." class="px-3 py-2 rounded-lg border border-slate-200 text-xs bg-slate-50 outline-none focus:border-blue-600 w-56">
-            <button type="submit" id="btn-guardar-rol" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-lg transition-all">
-              Agregar Rol
-            </button>
-            <button type="button" id="btn-cancelar-rol" onclick="limpiarFormularioRol()" class="hidden px-3 py-2 bg-slate-200 text-slate-700 text-xs rounded-lg">
-              Cancelar
-            </button>
-          </form>
-        </div>
-
-        <div id="lista-roles-contenedor" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
-          <div class="text-xs text-slate-400">Cargando roles...</div>
-        </div>
-      </div>
-
-    </div>
-  `;
-}
-
-async function cargarDatosUsuariosYRoles() {
-  // Cada listado se actualiza aunque el otro falle.
-  const [roles, usuarios] = await Promise.allSettled([
-    consultarListado("roles"),
-    consultarListado("usuarios")
-  ]);
-
-  if (roles.status === "fulfilled") {
-    listaRolesBD = roles.value.roles;
-    rolesPermitidos = roles.value.roles_permitidos;
-    actualizarSelectRoles();
-    pintarTarjetasRoles();
-  } else {
-    listaRolesBD = [];
-    rolesPermitidos = [];
-    actualizarSelectRoles("Roles no disponibles");
-    const contenedor = document.getElementById("lista-roles-contenedor");
-    if (contenedor) contenedor.textContent = "No se pudieron cargar los roles.";
-  }
-
-  if (usuarios.status === "fulfilled") {
-    listaUsuariosBD = usuarios.value.usuarios;
-    pintarTablaUsuarios();
-  } else {
-    mostrarAvisoEnTabla("tabla-usuarios-body", 6, "No se pudieron cargar los usuarios.");
-  }
-
-  lucide.createIcons();
-}
-
-function actualizarSelectRoles(aviso = "No hay roles disponibles") {
-  const selectRol = document.getElementById("usuario-rol");
-  if (!selectRol) return;
-
-  const rolesAsignables = listaRolesBD.filter(rol => rolesPermitidos.includes(rol.nombre_rol));
-  if (rolesAsignables.length === 0) {
-    selectRol.innerHTML = `<option value="">${escaparHtml(aviso)}</option>`;
-    return;
-  }
-
-  selectRol.innerHTML = rolesAsignables.map(r => `
-    <option value="${escaparHtml(r.id_rol)}">${escaparHtml(r.nombre_rol)}</option>
-  `).join("");
-}
-
-// 4. Pintar las filas de la tabla de usuarios
-function pintarTablaUsuarios() {
-  const tbody = document.getElementById("tabla-usuarios-body");
-  if (!tbody) return;
-
-  if (listaUsuariosBD.length === 0) {
-    tbody.innerHTML = `
-      <tr>
-        <td colspan="6" class="p-6 text-center text-slate-400">No hay usuarios registrados.</td>
-      </tr>
-    `;
-    return;
-  }
-
-  tbody.innerHTML = listaUsuariosBD.map(u => `
-    <tr class="hover:bg-slate-50/80 transition-all">
-      <td class="p-3 font-mono font-bold text-slate-600">#${escaparHtml(u.id_usuario)}</td>
-      <td class="p-3 font-semibold text-slate-900">${escaparHtml(u.nombre)}</td>
-      <td class="p-3 text-slate-600">${escaparHtml(u.correo)}</td>
-      <td class="p-3">
-        <span class="px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 font-medium text-[11px] border border-blue-200">
-          ${escaparHtml(u.nombre_rol || "Sin rol")}
-        </span>
-      </td>
-      <td class="p-3">
-        <span class="px-2.5 py-0.5 rounded-full font-semibold text-[10px] ${u.estado === 'Activo' ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}">
-          ${escaparHtml(u.estado)}
-        </span>
-      </td>
-      <td class="p-3 text-right space-x-1">
-        <button onclick="prepararEdicionUsuario(${Number(u.id_usuario)})" class="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 rounded-md font-medium text-[11px] transition-all">
-          Editar
-        </button>
-        <button onclick="eliminarUsuario(${Number(u.id_usuario)})" class="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-md font-medium text-[11px] transition-all">
-          Eliminar
-        </button>
-      </td>
-    </tr>
-  `).join("");
-}
-
-// 5. Crear o Actualizar un Usuario (POST o PUT a /api/usuarios)
-async function guardarUsuario() {
-  const idUsuario = document.getElementById("usuario-id").value;
-  const nombre = document.getElementById("usuario-nombre").value.trim();
-  const correo = document.getElementById("usuario-correo").value.trim();
-  const password = document.getElementById("usuario-password").value.trim();
-  const idRol = document.getElementById("usuario-rol").value;
-  const estado = document.getElementById("usuario-estado").value;
-
-  const esEdicion = idUsuario !== "";
-  const url = esEdicion ? `${API_URL}/usuarios/${idUsuario}` : `${API_URL}/usuarios`;
-  const metodo = esEdicion ? "PUT" : "POST";
-
-  try {
-    const respuesta = await solicitarApi(url, {
-      method: metodo,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        nombre: nombre,
-        correo: correo,
-        contraseña: password,
-        id_rol: idRol,
-        estado: estado
-      })
-    });
-
-    const resultado = await respuesta.json();
-
-    if (resultado.success) {
-      alert(`✅ ${resultado.message}`);
-      limpiarFormularioUsuario();
-      await cargarDatosUsuariosYRoles();
-    } else {
-      alert(`⚠️ ${resultado.message}`);
-    }
-  } catch (error) {
-    alert("❌ Error al comunicarse con el servidor Laravel.");
-  }
-}
-
-// 6. Cargar los datos de un usuario en el formulario para editarlo
-function prepararEdicionUsuario(idUsuario) {
-  const usuario = listaUsuariosBD.find(u => u.id_usuario == idUsuario);
-  if (!usuario) return;
-
-  document.getElementById("usuario-id").value = usuario.id_usuario;
-  document.getElementById("usuario-nombre").value = usuario.nombre;
-  document.getElementById("usuario-correo").value = usuario.correo;
-  document.getElementById("usuario-rol").value = usuario.id_rol;
-  document.getElementById("usuario-estado").value = usuario.estado;
-
-  // En edición la contraseña es opcional
-  const inputPassword = document.getElementById("usuario-password");
-  inputPassword.value = "";
-  inputPassword.required = false;
-  document.getElementById("ayuda-password").textContent = "(Opcional: déjala en blanco para no cambiarla)";
-
-  document.getElementById("titulo-form-usuario").textContent = `Editar Usuario #${usuario.id_usuario}`;
-  document.getElementById("btn-guardar-usuario").textContent = "Actualizar Usuario";
-  document.getElementById("btn-cancelar-edicion").classList.remove("hidden");
-}
-
-// 7. Limpiar el formulario de usuario y volver a modo creación
-function limpiarFormularioUsuario() {
-  document.getElementById("usuario-id").value = "";
-  document.getElementById("usuario-nombre").value = "";
-  document.getElementById("usuario-correo").value = "";
-
-  const inputPassword = document.getElementById("usuario-password");
-  inputPassword.value = "";
-  inputPassword.required = true;
-  document.getElementById("ayuda-password").textContent = "";
-
-  document.getElementById("usuario-estado").value = "Activo";
-  document.getElementById("titulo-form-usuario").textContent = "Registrar Nuevo Usuario";
-  document.getElementById("btn-guardar-usuario").textContent = "Guardar Usuario";
-  document.getElementById("btn-cancelar-edicion").classList.add("hidden");
-}
-
-// 8. Eliminar un usuario de la base de datos (DELETE /api/usuarios/{id})
-async function eliminarUsuario(idUsuario) {
-  if (!confirm(`¿Estás seguro de que deseas eliminar al usuario #${idUsuario}?`)) {
-    return;
-  }
-
-  try {
-    const respuesta = await solicitarApi(`${API_URL}/usuarios/${idUsuario}`, {
-      method: "DELETE"
-    });
-    const resultado = await respuesta.json();
-
-    if (resultado.success) {
-      alert(`✅ ${resultado.message}`);
-      await cargarDatosUsuariosYRoles();
-    } else {
-      alert(`⚠️ ${resultado.message}`);
-    }
-  } catch (error) {
-    alert("❌ Error al intentar eliminar el usuario.");
-  }
-}
-
-// 9. Pintar las tarjetas de roles y botones de editar/eliminar rol
-function pintarTarjetasRoles() {
-  const contenedor = document.getElementById("lista-roles-contenedor");
-  if (!contenedor) return;
-
-  if (listaRolesBD.length === 0) {
-    contenedor.innerHTML = `<div class="text-xs text-slate-400">No hay roles registrados en la base de datos.</div>`;
-    return;
-  }
-
-  contenedor.innerHTML = listaRolesBD.map(r => `
-    <div class="p-3.5 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between">
-      <div>
-        <div class="text-[10px] font-mono text-slate-400">ID Rol: #${escaparHtml(r.id_rol)}</div>
-        <div class="text-xs font-bold text-slate-800">${escaparHtml(r.nombre_rol)}</div>
-      </div>
-      <div class="flex items-center gap-1">
-        <button onclick="prepararEdicionRol(${Number(r.id_rol)})" class="px-2 py-1 text-[11px] bg-white border border-slate-200 hover:bg-amber-50 text-amber-700 rounded-md font-medium">
-          Editar
-        </button>
-        <button onclick="eliminarRol(${Number(r.id_rol)})" class="px-2 py-1 text-[11px] bg-white border border-slate-200 hover:bg-rose-50 text-rose-700 rounded-md font-medium">
-          Borrar
-        </button>
-      </div>
-    </div>
-  `).join("");
-}
-
-// 10. Crear o Actualizar un Rol (POST o PUT a /api/roles)
-async function guardarRol() {
-  const idRol = document.getElementById("rol-id").value;
-  const nombreRol = document.getElementById("rol-nombre").value.trim();
-
-  const esEdicion = idRol !== "";
-  const url = esEdicion ? `${API_URL}/roles/${idRol}` : `${API_URL}/roles`;
-  const metodo = esEdicion ? "PUT" : "POST";
-
-  try {
-    const respuesta = await solicitarApi(url, {
-      method: metodo,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ nombre_rol: nombreRol })
-    });
-
-    const resultado = await respuesta.json();
-
-    if (resultado.success) {
-      alert(`✅ ${resultado.message}`);
-      limpiarFormularioRol();
-      await cargarDatosUsuariosYRoles();
-    } else {
-      alert(`⚠️ ${resultado.message}`);
-    }
-  } catch (error) {
-    alert("❌ Error al guardar el rol.");
-  }
-}
-
-// 11. Preparar edición de un rol
-function prepararEdicionRol(idRol) {
-  const rol = listaRolesBD.find(r => r.id_rol == idRol);
-  if (!rol) return;
-
-  document.getElementById("rol-id").value = rol.id_rol;
-  document.getElementById("rol-nombre").value = rol.nombre_rol;
-  document.getElementById("btn-guardar-rol").textContent = "Actualizar Rol";
-  document.getElementById("btn-cancelar-rol").classList.remove("hidden");
-}
-
-// 12. Limpiar formulario de rol
-function limpiarFormularioRol() {
-  document.getElementById("rol-id").value = "";
-  document.getElementById("rol-nombre").value = "";
-  document.getElementById("btn-guardar-rol").textContent = "Agregar Rol";
-  document.getElementById("btn-cancelar-rol").classList.add("hidden");
-}
-
-// 13. Eliminar un rol (DELETE /api/roles/{id})
-async function eliminarRol(idRol) {
-  if (!confirm(`¿Deseas eliminar el rol #${idRol}?`)) return;
-
-  try {
-    const respuesta = await solicitarApi(`${API_URL}/roles/${idRol}`, {
-      method: "DELETE"
-    });
-    const resultado = await respuesta.json();
-
-    if (resultado.success) {
-      alert(`✅ ${resultado.message}`);
-      await cargarDatosUsuariosYRoles();
-    } else {
-      alert(`⚠️ ${resultado.message}`);
-    }
-  } catch (error) {
-    alert("❌ Error al eliminar el rol.");
   }
 }
 

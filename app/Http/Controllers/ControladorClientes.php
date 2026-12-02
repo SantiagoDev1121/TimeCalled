@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Caso;
 use App\Models\Cliente;
 use App\Models\Llamada;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -26,17 +27,20 @@ class ControladorClientes extends Controller
         return response()->json(['success' => true, 'cliente' => $cliente]);
     }
 
-    public function listar()
+    public function listar(Request $solicitud)
     {
         try {
-            $clientes = DB::table('cliente')
-                ->select('id_cliente', 'identificacion', 'nombre', 'telefono_contacto')
-                ->orderBy('id_cliente', 'asc')
-                ->get();
+            $clientes = $this->consultaDirectorio()->get();
+
+            $rol = $solicitud->user()->rol->nombre_rol;
 
             return response()->json([
                 'success' => true,
-                'clientes' => $clientes
+                'clientes' => $clientes,
+                'permisos' => [
+                    'editar' => in_array($rol, config('permisos.clientes.editar'), true),
+                    'eliminar' => in_array($rol, config('permisos.clientes.eliminar'), true),
+                ],
             ]);
         } catch (\Throwable $error) {
             report($error);
@@ -46,6 +50,20 @@ class ControladorClientes extends Controller
                 'message' => 'Error al listar clientes.'
             ], 500);
         }
+    }
+
+    public function exportar(Request $solicitud)
+    {
+        $filas = $this->consultaDirectorio()->lazy()->map(fn (Cliente $cliente) => [
+            $cliente->id_cliente, $cliente->identificacion, $cliente->nombre, $cliente->telefono_contacto,
+        ]);
+
+        return $this->exportarListado($solicitud, 'Clientes', ['ID', 'Documento', 'Nombre', 'Teléfono'], $filas);
+    }
+
+    private function consultaDirectorio(): Builder
+    {
+        return Cliente::select('id_cliente', 'identificacion', 'nombre', 'telefono_contacto')->orderBy('id_cliente');
     }
 
     public function crear(Request $solicitud)

@@ -17,9 +17,12 @@ class Llamada extends Model
     protected $table = 'llamadas';
     public $timestamps = false;
 
+    protected $hidden = ['referencia_demo'];
+
     protected $fillable = [
         'telefono', 'cliente_id', 'usuario_id', 'caso_id', 'estado', 'fecha_ingreso_cola',
         'fecha_inicio', 'fecha_fin', 'tiempo_espera_segundos', 'duracion_segundos', 'resultado', 'observaciones',
+        'referencia_demo',
     ];
 
     protected $casts = [

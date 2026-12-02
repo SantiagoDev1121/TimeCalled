@@ -45,3 +45,99 @@ body {
 .pulse-wave {
   animation: pulse-ring 2s infinite ease-in-out;
 }
+
+.barra-registros {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+  padding: 0.6rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.75rem;
+  background: #f8fafc;
+}
+
+.boton-registro {
+  border: 1px solid #cbd5e1;
+  border-radius: 0.5rem;
+  padding: 0.45rem 0.75rem;
+  background: white;
+  color: #334155;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.boton-registro-principal {
+  border-color: #1d4ed8;
+  background: #1d4ed8;
+  color: white;
+}
+
+.boton-registro-borrar {
+  color: #be123c;
+}
+
+.boton-registro:disabled {
+  border-color: #e2e8f0;
+  background: #f1f5f9;
+  color: #64748b;
+  cursor: not-allowed;
+}
+
+.boton-registro[hidden] {
+  display: none;
+}
+
+.selector-registro {
+  width: 1.05rem;
+  height: 1.05rem;
+  accent-color: #1d4ed8;
+  cursor: pointer;
+}
+
+.fila-registro:hover,
+.fila-registro[data-seleccionada="true"] {
+  background: #eff6ff;
+}
+
+.fila-registro[data-seleccionada="true"] td:first-child {
+  box-shadow: inset 3px 0 #2563eb;
+}
+
+.modal-registro {
+  position: fixed;
+  inset: 0;
+  width: min(30rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  margin: auto;
+  overflow-y: auto;
+  border: 1px solid #e2e8f0;
+  border-radius: 1rem;
+  padding: 1.25rem;
+  background: white;
+  color: #0f172a;
+  box-shadow: 0 18px 50px rgb(15 23 42 / 20%);
+}
+
+.modal-registro::backdrop {
+  background: rgb(15 23 42 / 55%);
+}
+
+.modal-registro.modal-caso {
+  width: min(46rem, calc(100% - 2rem));
+}
+
+.modal-registro label {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.clientes-aviso {
+  margin-bottom: 0.5rem;
+  font-size: 0.875rem;
+}
+
+.clientes-aviso:empty {
+  display: none;
+}

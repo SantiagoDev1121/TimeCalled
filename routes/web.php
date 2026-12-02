@@ -5,6 +5,7 @@ use App\Http\Controllers\ControladorCasos;
 use App\Http\Controllers\ControladorClientes;
 use App\Http\Controllers\ControladorGestiones;
 use App\Http\Controllers\ControladorLlamadas;
+use App\Http\Controllers\ControladorNotas;
 use App\Http\Controllers\ControladorPanel;
 use App\Http\Controllers\ControladorRoles;
 use App\Http\Controllers\ControladorUsuarios;
@@ -48,12 +49,21 @@ Route::prefix('api')->group(function () {
     Route::middleware('rol:Admin,Supervisor,Asesor')->group(function () {
         Route::get('/llamadas', [ControladorLlamadas::class, 'listar']);
         Route::get('/llamadas/{id}', [ControladorLlamadas::class, 'mostrar'])->whereNumber('id');
+        Route::get('/notas', [ControladorNotas::class, 'listar']);
+        Route::post('/notas', [ControladorNotas::class, 'crear']);
+        Route::get('/notas/{id}', [ControladorNotas::class, 'mostrar'])->whereNumber('id');
+        Route::put('/notas/{id}', [ControladorNotas::class, 'actualizar'])->whereNumber('id');
+        Route::delete('/notas/{id}', [ControladorNotas::class, 'eliminar'])->whereNumber('id');
         Route::get('/clientes', [ControladorClientes::class, 'listar']);
+        Route::get('/clientes/exportar', [ControladorClientes::class, 'exportar']);
         Route::get('/clientes/{id}', [ControladorClientes::class, 'mostrar'])->whereNumber('id');
         Route::post('/clientes', [ControladorClientes::class, 'crear']);
-        Route::put('/clientes/{id}', [ControladorClientes::class, 'actualizar']);
-        Route::delete('/clientes/{id}', [ControladorClientes::class, 'eliminar']);
+        Route::put('/clientes/{id}', [ControladorClientes::class, 'actualizar'])
+            ->middleware('rol:'.implode(',', config('permisos.clientes.editar')));
+        Route::delete('/clientes/{id}', [ControladorClientes::class, 'eliminar'])
+            ->middleware('rol:'.implode(',', config('permisos.clientes.eliminar')));
         Route::get('/casos', [ControladorCasos::class, 'listar']);
+        Route::get('/casos/exportar', [ControladorCasos::class, 'exportar']);
         Route::get('/casos/opciones', [ControladorCasos::class, 'opciones']);
         Route::post('/casos', [ControladorCasos::class, 'crear']);
         Route::get('/casos/{id}', [ControladorCasos::class, 'mostrar'])->whereNumber('id');

@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Caso;
 use App\Models\Llamada;
+use App\Models\Nota;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -150,6 +151,13 @@ class ControladorUsuarios extends Controller
     public function eliminar($id)
     {
         try {
+            if (Nota::where('usuario_id', $id)->exists()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'El usuario tiene notas asociadas. Puedes marcarlo como inactivo.',
+                ], 409);
+            }
+
             if (Caso::where('usuario_id', $id)->exists() || Llamada::where('usuario_id', $id)->exists()) {
                 return response()->json([
                     'success' => false,

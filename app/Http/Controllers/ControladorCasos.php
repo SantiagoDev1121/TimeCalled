@@ -4,7 +4,9 @@ namespace App\Http\Controllers;
 
 use App\Models\Caso;
 use App\Models\Llamada;
+use App\Models\Nota;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -25,12 +27,39 @@ class ControladorCasos extends Controller
 
     public function listar(Request $solicitud)
     {
-        $filtros = $solicitud->validate($this->reglasClasificacion(false), $this->mensajes());
-        $casos = Caso::with('cliente:id_cliente,nombre')
-            ->where(array_filter($filtros))
-            ->orderByDesc('id_caso')->get();
+        $casos = $this->consultaListado($solicitud)->get();
+        $casosEnCurso = $this->puedeAsignar($solicitud) ? [] : $this->casosEnCurso($solicitud);
+        foreach ($casos as $caso) {
+            $caso->puede_editar = $this->puedeEditar($solicitud, $caso, $casosEnCurso);
+        }
 
         return response()->json(['success' => true, 'casos' => $casos]);
+    }
+
+    public function exportar(Request $solicitud)
+    {
+        $opciones = config('casos');
+        $encabezados = ['Número de caso', 'Cliente', 'Categoría', 'Prioridad', 'Estado', 'Asesor', 'Fecha de apertura', 'Fecha de cierre'];
+        $filas = $this->consultaListado($solicitud)->with('responsable:id,name')->lazy()
+            ->map(fn (Caso $caso) => [
+                $caso->numero_caso,
+                $caso->cliente->nombre,
+                $opciones['categorias'][$caso->categoria] ?? $caso->categoria,
+                $opciones['prioridades'][$caso->prioridad] ?? $caso->prioridad,
+                $opciones['estados'][$caso->estado] ?? $caso->estado,
+                $caso->responsable?->name,
+                $caso->fecha_creacion?->timezone('America/Bogota')->format('d/m/Y H:i'),
+                $caso->fecha_cierre?->timezone('America/Bogota')->format('d/m/Y H:i'),
+            ]);
+
+        return $this->exportarListado($solicitud, 'Casos', $encabezados, $filas);
+    }
+
+    private function consultaListado(Request $solicitud): Builder
+    {
+        $filtros = $solicitud->validate($this->reglasClasificacion(false), $this->mensajes());
+
+        return Caso::with('cliente:id_cliente,nombre')->where(array_filter($filtros))->orderByDesc('id_caso');
     }
 
     public function mostrar(Request $solicitud, string $id)
@@ -80,6 +109,8 @@ class ControladorCasos extends Controller
 
     public function eliminar(Caso $caso)
     {
+        abort_if(Nota::where('caso_id', $caso->id_caso)->exists(),
+            409, 'El caso tiene notas asociadas y no se puede eliminar.');
         abort_if($caso->llamada_id || Llamada::where('caso_id', $caso->id_caso)->exists(),
             409, 'El caso tiene llamadas asociadas y no se puede eliminar.');
         $caso->delete();
@@ -92,13 +123,18 @@ class ControladorCasos extends Controller
         return in_array($solicitud->user()->rol->nombre_rol, ['Admin', 'Supervisor'], true);
     }
 
-    private function puedeEditar(Request $solicitud, Caso $caso): bool
+    private function puedeEditar(Request $solicitud, Caso $caso, ?array $casosEnCurso = null): bool
     {
         $idAsesor = $solicitud->user()->id;
 
         return $this->puedeAsignar($solicitud) || $caso->usuario_id === $idAsesor
-            || Llamada::where('caso_id', $caso->id_caso)->where('usuario_id', $idAsesor)
-                ->where('estado', 'en_curso')->exists();
+            || in_array($caso->id_caso, $casosEnCurso ?? $this->casosEnCurso($solicitud), true);
+    }
+
+    private function casosEnCurso(Request $solicitud): array
+    {
+        return Llamada::where('usuario_id', $solicitud->user()->id)->where('estado', 'en_curso')
+            ->whereNotNull('caso_id')->pluck('caso_id')->map(fn ($id) => (int) $id)->all();
     }
 
     private function reglasClasificacion(bool $obligatorios): array
